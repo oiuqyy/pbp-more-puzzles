@@ -193,17 +193,65 @@ button.primary {
 }
 
 #board-wrap {
+  /* stone wall the window is set in; data-difficulty recolours it, missing/other keeps this gray */
+  --wall-hi: #55545d;
+  --wall-mid: var(--stage);
+  --wall-lo: #33323a;
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
   padding: 16px 24px 24px;
-  /* the stone wall the window is set in: holes show this, glass to fill is pale */
-  background: radial-gradient(ellipse at 50% 40%, #55545d 0%, var(--stage) 45%, #33323a 100%);
+  /* holes show this, glass to fill is pale */
+  background: radial-gradient(ellipse at 50% 40%, var(--wall-hi) 0%, var(--wall-mid) 45%, var(--wall-lo) 100%);
   position: sticky;
   top: var(--top);
   height: calc(100vh - var(--top));
   overflow: hidden;
+}
+
+/* difficulty tints: 1 light blue, 2 green, 3 yellow-green, 4 yellow, 5 orange, 6 red, 7 purple.
+   Only integer ratings 1..7 get an attribute (see difficulty.ts); any other value stays gray. */
+#board-wrap[data-difficulty='1'] {
+  --wall-hi: #a9c9e6;
+  --wall-mid: #7aa6cc;
+  --wall-lo: #4f7599;
+}
+
+#board-wrap[data-difficulty='2'] {
+  --wall-hi: #a6d2ab;
+  --wall-mid: #74ae7e;
+  --wall-lo: #477c54;
+}
+
+#board-wrap[data-difficulty='3'] {
+  --wall-hi: #d6e29c;
+  --wall-mid: #a9c264;
+  --wall-lo: #748e3f;
+}
+
+#board-wrap[data-difficulty='4'] {
+  --wall-hi: #f0de9b;
+  --wall-mid: #d5ba5f;
+  --wall-lo: #9d8538;
+}
+
+#board-wrap[data-difficulty='5'] {
+  --wall-hi: #f2b685;
+  --wall-mid: #da8d4d;
+  --wall-lo: #a4612e;
+}
+
+#board-wrap[data-difficulty='6'] {
+  --wall-hi: #e18b8b;
+  --wall-mid: #bb5c5c;
+  --wall-lo: #813737;
+}
+
+#board-wrap[data-difficulty='7'] {
+  --wall-hi: #c0a1da;
+  --wall-mid: #8f6db1;
+  --wall-lo: #5c4379;
 }
 
 /* the room goes dark when the window is done (gradients cannot cross-fade, so an overlay fades in) */

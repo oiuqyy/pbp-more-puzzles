@@ -19,6 +19,7 @@ import {
   type LibraryGrouping,
   type LibrarySort,
 } from './library.ts';
+import { difficultyLevel, recordLevel, type DifficultyLevel } from './difficulty.ts';
 
 applyStatic();
 
@@ -41,6 +42,16 @@ const revealDialog = $<HTMLDialogElement>('reveal-dialog');
 const revealBtn = $<HTMLButtonElement>('reveal');
 const warnDialog = $<HTMLDialogElement>('warn-dialog');
 const libraryDialog = $<HTMLDialogElement>('library-dialog');
+const boardWrap = $('board-wrap');
+
+/**
+ * Tint the stone wall behind the window for a rated puzzle. Without a valid
+ * difficulty (1..7) the attribute is removed and the CSS default gray shows.
+ */
+function setDifficultyBackground(level: DifficultyLevel | null): void {
+  if (level === null) delete boardWrap.dataset.difficulty;
+  else boardWrap.dataset.difficulty = String(level);
+}
 
 /** A warning the user has to see: shown as a modal, not a status line. */
 function warn(text: string, title = M.warnTitle): void {
@@ -161,10 +172,11 @@ function startGenerate(opts: GenerateOptions, scrollUp = false): void {
     genStatus.textContent = M.generatedIn(((Date.now() - t0) / 1000).toFixed(1), m.seed);
     const shared = { ...opts, seed: m.seed };
     history.replaceState(null, '', optionsToHash(shared));
-    loadPuzzle(m.puzzle, Int32Array.from(m.solution), m.analysis.stars, m.analysis.difficulty);
+    const level = difficultyLevel(m.analysis.stars);
+    loadPuzzle(m.puzzle, Int32Array.from(m.solution), m.analysis.stars, m.analysis.difficulty, level);
     // asked for from the form at the bottom of a phone screen: bring the new window into view
     if (scrollUp) window.scrollTo({ top: 0, behavior: 'smooth' });
-    saveLast({ puzzle: m.puzzle, solution: m.solution, stars: m.analysis.stars, difficulty: m.analysis.difficulty, hash: location.hash });
+    saveLast({ puzzle: m.puzzle, solution: m.solution, stars: m.analysis.stars, difficulty: m.analysis.difficulty, level, hash: location.hash });
     // The requested difficulty was not reached: say so instead of passing the
     // closest miss off as what was asked for.
     const [lo, hi] = opts.stars ?? [1, 7];
@@ -184,6 +196,8 @@ interface LastPuzzle {
   solution: number[];
   stars: number;
   difficulty?: number;
+  /** valid 1..7 rating for the background; absent in saves made before backgrounds existed */
+  level?: number | null;
   hash: string;
 }
 
@@ -204,6 +218,16 @@ function loadLast(): LastPuzzle | null {
   }
 }
 
+/**
+ * Background level of a saved puzzle. New saves store it explicitly. Older
+ * saves only have `stars`, which the imported-record loader defaulted to 1, so
+ * trust those stars only when the saved hash proves it was generated (has a seed).
+ */
+function savedLevel(last: LastPuzzle): DifficultyLevel | null {
+  if ('level' in last) return difficultyLevel(last.level);
+  return /[?&]seed=/.test(last.hash) ? difficultyLevel(last.stars) : null;
+}
+
 function puzzleKey(p: Puzzle): string {
   const s = JSON.stringify(p);
   let h = 2166136261;
@@ -222,7 +246,7 @@ function saveMarks(): void {
 
 // -- puzzle screen ----------------------------------------------------------------
 
-function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: number | undefined): void {
+function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: number | undefined, level: DifficultyLevel | null = null): void {
   const ps = new PlayerState(p);
   const key = puzzleKey(p);
   try {
@@ -233,7 +257,7 @@ function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: 
   }
   current = { puzzle: p, solution, engine: createEngine(p), ps, key };
   board.eraser = false;
-  $('eraser').classList.remove('active');
+  setDifficultyBackground(level);
   board.setPuzzle(p, ps);
   resetHint();
   revealBtn.textContent = M.reveal;
@@ -462,6 +486,7 @@ function loadPuzzleRecord(record: Record<string, unknown>): void {
   const difficulty = validRating(record.difficulty) ?? validRating(record.stars) ?? undefined;
   const starsRaw = validRating(record.stars) ?? validRating(record.difficulty);
   const stars = starsRaw === null ? 0 : Math.max(1, Math.min(7, Math.round(starsRaw)));
+  const level = recordLevel(record);
   if (worker) {
     worker.terminate();
     worker = null;
@@ -469,8 +494,8 @@ function loadPuzzleRecord(record: Record<string, unknown>): void {
   genBtn.disabled = false;
   genStatus.textContent = '';
   history.replaceState(null, '', '#');
-  loadPuzzle(p, solution, stars, difficulty);
-  saveLast({ puzzle: p, solution: Array.from(solution), stars, difficulty, hash: location.hash });
+  loadPuzzle(p, solution, stars, difficulty, level);
+  saveLast({ puzzle: p, solution: Array.from(solution), stars, difficulty, level, hash: location.hash });
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -811,10 +836,6 @@ $('clear').addEventListener('click', () => {
   current.ps.clear();
   onChange();
 });
-$('eraser').addEventListener('click', () => {
-  board.eraser = !board.eraser;
-  $('eraser').classList.toggle('active', board.eraser);
-});
 $('check').addEventListener('click', () => {
   if (!current) return;
   const v = findViolations(current.puzzle, current.ps);
@@ -883,14 +904,14 @@ function showSolution(): void {
   board.errorEdges = new Set();
   board.draw();
   revealBtn.textContent = M.hideSolution;
-  for (const id of ['eraser', 'check', 'hint']) $<HTMLButtonElement>(id).disabled = true;
+  for (const id of ['check', 'hint']) $<HTMLButtonElement>(id).disabled = true;
   setStatus(M.revealing);
 }
 
 function hideSolution(): void {
   board.reveal = null;
   revealBtn.textContent = M.reveal;
-  for (const id of ['eraser', 'check', 'hint']) $<HTMLButtonElement>(id).disabled = false;
+  for (const id of ['check', 'hint']) $<HTMLButtonElement>(id).disabled = false;
 }
 
 revealBtn.addEventListener('click', () => {
@@ -931,7 +952,7 @@ const fromHash = optionsFromHash();
 const last = loadLast();
 if (fromHash && last && last.hash === location.hash) {
   writeOptions(fromHash);
-  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty);
+  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
   genStatus.textContent = `seed ${fromHash.seed}`;
 } else if (fromHash) {
   writeOptions(fromHash);
@@ -940,7 +961,7 @@ if (fromHash && last && last.hash === location.hash) {
   history.replaceState(null, '', last.hash);
   const o = optionsFromHash();
   if (o) writeOptions(o);
-  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty);
+  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
 } else {
   // First visit: a curated window rather than an empty stage. Shape Bank only,
   // a symmetric outline with three shapes to fit, four stars.
