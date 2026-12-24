@@ -1,4 +1,4 @@
-import { createEngine } from '../engine/engine.ts';
+import { createEngine, verify } from '../engine/engine.ts';
 import { shapeName } from '../engine/shape.ts';
 import { RULE_KINDS, type Puzzle, type RuleKind } from '../engine/types.ts';
 import { ruleConflict, type GenerateOptions } from '../engine/generator/generate.ts';
@@ -433,6 +433,56 @@ function generateFromForm(): void {
   }
   startGenerate(o, true);
 }
+
+interface ImportedPuzzle {
+  puzzle?: Puzzle;
+  solution?: number[];
+  labels?: number[];
+  stars?: number;
+  difficulty?: number;
+  id?: string;
+  title?: string;
+}
+
+/** Load one of the converted original-game puzzles (or any puzzle in this shape). */
+function loadImported(raw: unknown): void {
+  const item = (Array.isArray(raw) ? raw[0] : raw) as ImportedPuzzle | Puzzle | undefined;
+  if (!item || typeof item !== 'object') throw new Error('empty JSON');
+  const record = item as ImportedPuzzle;
+  const p = ('puzzle' in item ? record.puzzle : item) as Puzzle | undefined;
+  const sol = record.solution ?? record.labels;
+  if (!p || !Number.isInteger(p.width) || !Number.isInteger(p.height) || !Array.isArray(p.clues)) throw new Error('missing puzzle');
+  if (!Array.isArray(sol) || sol.length !== p.width * p.height) throw new Error('solution missing or wrong size');
+  const solution = Int32Array.from(sol);
+  if (!verify(createEngine(p), solution)) throw new Error('solution does not satisfy the rules');
+  const starsRaw = Number(record.stars ?? record.difficulty ?? 1);
+  const difficultyRaw = Number(record.difficulty ?? starsRaw);
+  const stars = Math.max(0, Math.min(7, Number.isFinite(starsRaw) ? Math.round(starsRaw) : 1));
+  const difficulty = Number.isFinite(difficultyRaw) ? difficultyRaw : stars;
+  if (worker) {
+    worker.terminate();
+    worker = null;
+  }
+  genBtn.disabled = false;
+  genStatus.textContent = '';
+  history.replaceState(null, '', '#');
+  loadPuzzle(p, solution, stars, difficulty);
+  saveLast({ puzzle: p, solution: Array.from(solution), stars, difficulty, hash: location.hash });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+$('import').addEventListener('click', () => $<HTMLInputElement>('import-file').click());
+$('import-file').addEventListener('change', async () => {
+  const input = $<HTMLInputElement>('import-file');
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    loadImported(JSON.parse(await file.text()));
+  } catch (e) {
+    warn(M.importError(e instanceof Error ? e.message : String(e)));
+  }
+});
 
 // The finished window offers the next one (same settings, fresh seed) and a share.
 $('done-new').addEventListener('click', () => {

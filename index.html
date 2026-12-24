@@ -159,6 +159,8 @@
           <label class="check"><input type="checkbox" id="walls" checked /> <span data-i18n="walls">고정 경계선</span></label>
           <label><span data-i18n="seed">seed</span> <input type="text" id="seed" data-i18n-placeholder="seedPlaceholder" placeholder="비우면 랜덤" /></label>
           <button type="submit" id="generate" data-i18n="generate">창 만들기</button>
+          <button type="button" id="import" data-i18n="importPuzzle">퍼즐 가져오기</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden />
           <div id="gen-status" class="muted"></div>
         </form>
         <footer id="credit" class="small muted">
