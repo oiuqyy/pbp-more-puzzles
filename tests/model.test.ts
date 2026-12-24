@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PlayerState, WALL } from '../src/web/model.ts';
 import { edgeBetween } from '../src/engine/grid.ts';
+import type { Puzzle } from '../src/engine/types.ts';
 
 const puzzle = { width: 4, height: 1, clues: [] };
 
@@ -80,4 +81,80 @@ test('wallAround: walls every border of a region, and takes them away again when
   // fully walled: toggles the drawn walls off
   assert.equal(ps.wallAround(id), 4);
   assert.ok(border.every((e) => !ps.isWall(e)));
+});
+
+test('edge marker clues come pre-walled: gemini, delta, inequality, difference are fixed from the start', () => {
+  const marked: [number, number][] = [[0, 1], [1, 2], [0, 3], [3, 4]];
+  const puzzle: Puzzle = {
+    width: 3,
+    height: 2,
+    // an ordinary puzzle wall still works alongside the marker walls
+    walls: [{ a: 4, b: 5 }],
+    clues: [
+      { type: 'gemini', edge: { a: 0, b: 1 } },
+      { type: 'delta', edge: { a: 1, b: 2 } },
+      { type: 'inequality', edge: { a: 0, b: 3 }, larger: 'a' },
+      { type: 'difference', edge: { a: 3, b: 4 }, value: 1 },
+      { type: 'areaNumber', cell: 5, value: 2 },
+    ],
+  };
+  const ps = new PlayerState(puzzle);
+  for (const [a, b] of marked) {
+    const e = edgeBetween(ps.grid, a, b);
+    assert.equal(ps.fixed[e], 1, `marker edge ${a}-${b} is fixed`);
+    assert.ok(ps.isWall(e), `marker edge ${a}-${b} is a wall without any player input`);
+    assert.equal(ps.edge[e], 0, 'the marker wall is board lead, not a player mark');
+    // neither setEdge nor toggleWall can take the given wall away or double-mark it
+    ps.setEdge(e, WALL);
+    ps.setEdge(e, 0);
+    ps.toggleWall(e);
+    assert.equal(ps.fixed[e], 1);
+    assert.ok(ps.isWall(e));
+    assert.equal(ps.edge[e], 0);
+  }
+  // the explicit puzzle wall is fixed too
+  assert.equal(ps.fixed[edgeBetween(ps.grid, 4, 5)], 1);
+  // the brush cannot cross a marker wall
+  const id = ps.newRegion(0);
+  assert.ok(!ps.extend(1, id), 'gemini wall blocks the brush');
+  assert.ok(!ps.extend(3, id), 'inequality wall blocks the brush');
+  // edges with no wall or marker clue stay open and player-drawable
+  for (const [a, b] of [[1, 4], [2, 5]]) {
+    const e = edgeBetween(ps.grid, a, b);
+    assert.equal(ps.fixed[e], 0);
+    assert.ok(!ps.isWall(e));
+  }
+  const free = edgeBetween(ps.grid, 1, 4);
+  assert.equal(ps.fixed[free], 0);
+  ps.toggleWall(free);
+  assert.ok(ps.isWall(free), 'an unmarked edge can still be drawn');
+  ps.toggleWall(free);
+  assert.ok(!ps.isWall(free));
+  assert.equal(ps.edge[free], 0);
+});
+
+test('marker walls are rebuilt on load and survive saved marks from before the change', () => {
+  const puzzle: Puzzle = {
+    width: 2,
+    height: 1,
+    clues: [
+      { type: 'gemini', edge: { a: 0, b: 1 } },
+      { type: 'delta', edge: { a: 0, b: 1 } },
+    ],
+  };
+  const ps = new PlayerState(puzzle);
+  const e = edgeBetween(ps.grid, 0, 1);
+  assert.equal(ps.fixed[e], 1);
+  // a save from before this change may carry the marker edge as a player wall
+  const oldSave = JSON.stringify({ paint: [0, 0], edge: [WALL], hue: [] });
+  const restored = new PlayerState(puzzle);
+  assert.ok(restored.deserialize(oldSave));
+  assert.equal(restored.fixed[e], 1, 'marker wall is restored as lead from the clue');
+  assert.ok(restored.isWall(e));
+  restored.toggleWall(e);
+  assert.ok(restored.isWall(e), 'a marker wall cannot be erased even after restoring an old save');
+  // a fresh save round-trips
+  const fresh = new PlayerState(puzzle);
+  assert.ok(fresh.deserialize(fresh.serialize()));
+  assert.equal(fresh.fixed[e], 1);
 });

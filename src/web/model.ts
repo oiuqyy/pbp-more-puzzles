@@ -87,6 +87,16 @@ export class PlayerState {
       const e = edgeBetween(this.grid, w.a, w.b);
       if (e >= 0) this.fixed[e] = 1;
     }
+    // Edge markers always sit on a border. Give the player that border up
+    // front as part of the board rather than making them draw it by hand.
+    // Only `fixed` is set (not `edge`): `edge` holds the player's own marks,
+    // so the board starts empty, undo/clear never touches these, and the
+    // serialized marks stay compatible with saves made before this.
+    for (const clue of puzzle.clues) {
+      if (clue.type !== 'gemini' && clue.type !== 'delta' && clue.type !== 'inequality' && clue.type !== 'difference') continue;
+      const e = edgeBetween(this.grid, clue.edge.a, clue.edge.b);
+      if (e >= 0) this.fixed[e] = 1;
+    }
     this.stamp = new Int32Array(this.grid.cells + this.grid.edges);
   }
 

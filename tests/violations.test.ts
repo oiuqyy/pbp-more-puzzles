@@ -117,7 +117,9 @@ test('solitude, boxy and area-marker violations', () => {
   }
   assert.equal(findViolations(ineq, ps5).cells.size, 2, 'cells 2 and 3 have equal areas but a difference of 1 is marked');
   const ps6 = new PlayerState(ineq);
-  for (const cells of [[0], [1], [2, 3]]) {
+  // the difference marker's edge is a given wall now, so cell 3 can no longer
+  // be painted together with cell 2; the point is the size of the two sides
+  for (const cells of [[0], [1], [2], [3]]) {
     enclose(ps6, cells);
     const r = ps6.newRegion(cells[0]);
     for (const c of cells.slice(1)) ps6.extend(c, r);
