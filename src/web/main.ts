@@ -6,7 +6,7 @@ import { checkCompletion, findViolations, nextHint } from './analysis.ts';
 import { Board, shapeIcon, solutionView } from './board.ts';
 import { PlayerState, WALL } from './model.ts';
 import type { WorkerIn, WorkerOut } from './worker.ts';
-import { M, applyStatic, lang, setLang } from './i18n.ts';
+import { M, applyStatic, lang, nextLang, setLang } from './i18n.ts';
 
 applyStatic();
 
@@ -36,7 +36,7 @@ function warn(text: string, title = M.warnTitle): void {
   warnDialog.showModal();
 }
 $('warn-close').addEventListener('click', () => warnDialog.close());
-$('lang').addEventListener('click', () => setLang(lang === 'ko' ? 'en' : 'ko'));
+$('lang').addEventListener('click', () => setLang(nextLang(lang)));
 
 interface Current {
   puzzle: Puzzle;

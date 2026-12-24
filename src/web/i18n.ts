@@ -1,22 +1,31 @@
 /**
- * UI language. Korean and English, following the terms the original game
- * uses in each language (window, cell, region, border, area; rule names).
- * Picked from localStorage, then the URL (`#…&lang=`), then the browser.
+ * UI language. Korean, English and Simplified Chinese, following the terms
+ * the original game uses in each language (window, cell, region, border,
+ * area; rule names). Picked from localStorage, then the URL (`#…&lang=`),
+ * then the browser.
  */
-export type Lang = 'ko' | 'en';
+export type Lang = 'ko' | 'en' | 'zh';
+
+const LANGS: readonly Lang[] = ['ko', 'en', 'zh'];
+const isLang = (value: unknown): value is Lang => typeof value === 'string' && (LANGS as readonly string[]).includes(value);
+
+/** Languages rotate in this order: Korean → English → Chinese → Korean. */
+export function nextLang(current: Lang): Lang {
+  return LANGS[(LANGS.indexOf(current) + 1) % LANGS.length];
+}
 
 function detect(): Lang {
   // the analysis module is also used from tests under Node, where there is no browser
   if (typeof window === 'undefined') return 'en';
   try {
     const saved = localStorage.getItem('pbp:lang');
-    if (saved === 'ko' || saved === 'en') return saved;
+    if (isLang(saved)) return saved;
   } catch {
     /* ignore */
   }
   // a language given in a shared link sticks (the app rewrites the hash without it)
   const q = new URLSearchParams(location.hash.slice(1)).get('lang');
-  if (q === 'ko' || q === 'en') {
+  if (isLang(q)) {
     try {
       localStorage.setItem('pbp:lang', q);
     } catch {
@@ -24,7 +33,10 @@ function detect(): Lang {
     }
     return q;
   }
-  return (navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en';
+  const browser = (navigator.language || '').toLowerCase();
+  if (browser.startsWith('ko')) return 'ko';
+  if (browser.startsWith('zh')) return 'zh';
+  return 'en';
 }
 
 export const lang: Lang = detect();
@@ -493,7 +505,225 @@ const en: typeof ko = {
   },
 };
 
-export const M = lang === 'ko' ? ko : en;
+const zh: typeof ko = {
+  title: 'pane by pane',
+  goal: '目标',
+  undo: '撤销',
+  redo: '重做',
+  clear: '全部清除',
+  undoTitle: '撤销 (⌘Z)',
+  redoTitle: '重做 (⇧⌘Z)',
+  langSwitch: '한국어',
+  langSwitchTitle: '切换到韩语',
+  goalDesc: '遵守规则，用彩色玻璃填满窗户的每一个格子，或者画出所有区域之间的边界。',
+  close: '关闭',
+  revealTitle: '查看答案',
+  revealText: '查看答案后，这扇窗将不再算作你独立完成。确定要看吗？',
+  cancel: '取消',
+  warnTitle: '无法生成这扇窗',
+  ok: '确定',
+  eraser: '橡皮擦（拖动）',
+  check: '检查规则',
+  hint: '提示',
+  hintMore: '提示（更详细）',
+  hintApply: '应用提示',
+  reveal: '查看答案',
+  hideSolution: '隐藏答案',
+  errorMode: '错误显示',
+  errAlways: '始终（违规格子画斜线）',
+  errCheck: '按下“检查规则”时',
+  errOff: '关闭',
+  controls: '操作说明',
+  ctl: [
+    ['点击空格', '开始一个新区域'],
+    ['拖动', '把经过的格子连成同一区域（不能越过边界）'],
+    ['点击已填色的格子', '清除它'],
+    ['双击已填色的格子', '为该区域画上完整边界'],
+    ['点击格子之间', '画边界 · 再点一次移除'],
+    ['橡皮擦', '拖动以清除多个格子'],
+    ['长按', '查看已填色区域或与其相连的空格区域的面积'],
+    ['完成', '画完全部边界或填满全部格子时'],
+  ],
+  share: '分享谜题',
+  copied: '链接已复制',
+  madeBy: '作者',
+  newWindow: '创建新窗户',
+  size: '尺寸',
+  rules: '规则',
+  rule: {
+    areaNumber: '面积数字',
+    range: '面积范围',
+    precision: '精确面积',
+    shapeBank: '形状库',
+    polyomino: '多连方',
+    gemini: '双子',
+    delta: '相异',
+    rose: '玫瑰窗',
+    sizeSeparation: '面积分离',
+    solitude: '唯一符号',
+    boxy: '矩形',
+    nonBoxy: '非矩形',
+    inequality: '不等式',
+    difference: '面积差',
+    mingle: '异形相邻',
+    match: '全同形',
+    mismatch: '全异形',
+    palisade: '栅栏',
+    bricky: '砖纹',
+    loopy: '回环',
+    watchtower: '瞭望塔',
+    fixedWalls: '固定边界',
+  },
+  roseCount: '玫瑰窗符号数量',
+  difficulty: '难度',
+  mask: '不规则窗户',
+  walls: '固定边界',
+  seed: '种子',
+  seedPlaceholder: '留空则随机',
+  generate: '生成窗户',
+  desc: {
+    fixedWalls: '由预先画好的边界隔开的两个格子永远不属于同一区域。',
+    areaNumber: '带有数字的区域，其格数恰好等于该数字。',
+    precision: (n: number) => `所有区域的格数都必须恰好为 ${n}。`,
+    range: (lo?: number, hi?: number) => `所有区域的格数都必须${hi === undefined ? `至少为 ${lo}` : lo === undefined ? `至多为 ${hi}` : `在 ${lo} 到 ${hi} 之间`}。`,
+    shapeBank: '所有区域都必须是列表中所列形状之一（可以旋转和翻转）。',
+    rose: (symbols: string) => `每个区域都必须恰好包含一个玫瑰窗符号（${symbols}）。`,
+    sizeSeparation: '相邻区域的格数必须不同。',
+    polyomino: '包含多连方符号的区域，其形状必须与该符号完全相同。',
+    gemini: '“=” 符号两侧的两个区域形状必须相同。',
+    delta: '“≠” 符号两侧的两个区域形状必须不同。',
+    solitude: '每个区域恰好包含一个符号（数字或多连方块）。',
+    boxy: '所有区域都必须是矩形。',
+    nonBoxy: '任何区域都不能是矩形。',
+    inequality: '不等式符号两侧的两个区域中，开口一侧的区域格数更大。',
+    difference: '数字符号两侧的两个区域格数之差恰好等于该数字（0 表示格数相同）。',
+    mingle: '相邻区域的形状必须不同。',
+    match: '所有区域的形状必须相同。',
+    mismatch: '任意两个区域的形状都不能相同。',
+    palisade: '带有栅栏块的格子，其四条边是否画边界完全由该块上的标记决定（窗户边缘也算边界）。',
+    bricky: '任何一个顶点都不能同时聚集四条边界。',
+    loopy: '每个顶点汇集的边界数必须是 0、2 或 4：边界不能中断、不能分叉，也不能碰到窗框。',
+    watchtower: '以带有瞭望塔的顶点为中心，周围必须恰好有该塔所示数量的区域。',
+  },
+  difficultyLabel: (stars: string, value: string) => `难度 ${stars}（${value}）`,
+  chip: {
+    areaNumber: '数字 = 面积',
+    precision: (n: number) => `面积 = ${n}`,
+    range: (lo?: number, hi?: number) => (hi === undefined ? `面积 ≥ ${lo}` : lo === undefined ? `面积 ≤ ${hi}` : `面积 ${lo}–${hi}`),
+    shapeBank: '形状库',
+    polyomino: '多连方',
+    gemini: '= 同形状',
+    delta: '≠ 不同形状',
+    rose: (symbols: string) => `各含一个 ${symbols}`,
+    sizeSeparation: '相邻面积不同',
+    solitude: '每区一个符号',
+    boxy: '全部是矩形',
+    nonBoxy: '不能是矩形',
+    inequality: '< 比较面积',
+    difference: '数字 = 面积差',
+    mingle: '相邻形状不同',
+    match: '全部同形状',
+    mismatch: '全部不同形状',
+    palisade: '块 = 边界',
+    bricky: '顶点不能有四条边界',
+    loopy: '边界不断裂不分叉',
+    watchtower: '塔 = 周围区域数',
+    open: '展开规则详情',
+  },
+  coachTitle: '这扇窗的规则',
+  coachText: '点击上方的规则摘要可展开完整说明。拖动格子填上彩色玻璃，点击格子之间画边界。',
+  coachOk: '知道了',
+  generating: '生成中…',
+  generatingAttempt: (n: number) => `生成中…（第 ${n} 次尝试）`,
+  generatedIn: (s: string, seed: number) => `用时 ${s}s · 种子 ${seed}`,
+  error: (m: string) => `错误：${m}`,
+  areaOf: (n: number) => `此区域：面积 ${n}`,
+  complete: '窗户完成了 ✦',
+  dangling: '有边界没有闭合',
+  wrong: '已全部填色，但违反了某条规则',
+  checkResult: (cells: number, edges: number) => {
+    const parts: string[] = [];
+    if (cells) parts.push(`${cells} 个格子`);
+    if (edges) parts.push(`${edges} 条边界`);
+    return parts.length ? `已用斜线标出违反规则的${parts.join('、')}` : '目前没有违反任何规则';
+  },
+  hintDone: '已经完成了。',
+  hintNone: '没有更多可以提示的推理了。',
+  mistakeWall: '这条边界是错的。删掉它再想想。',
+  mistakeCells: '这两个格子不属于同一区域。清除颜色再想想。',
+  mistakeOther: '你的标记互相矛盾。试试撤销。',
+  revealing: '正在显示答案。隐藏后会恢复你自己的标记。',
+  warnNoPuzzle: '用这些设置无法生成窗户。换一组规则或难度试试。',
+  warnStarsMissedTitle: '没有达到要求的难度',
+  warnStarsMissed: (lo: number, hi: number, got: number) => `无法生成 ${lo === hi ? `${lo}★` : `${lo}~${hi}★`} 的窗户，改用一个最接近的 ${got}★ 窗户。这组规则和尺寸下很难生成该难度，试着加大尺寸或更换规则。`,
+  warnNoRules: '至少选择一条规则。',
+  warnGeminiSizeSep: '“双子”和“面积分离”不能同时使用：双子符号两侧的区域形状相同、面积也相同，而面积分离要求相邻区域的面积不同。',
+  warnRoseSolitude: '“玫瑰窗”和“唯一符号”不能同时使用：唯一符号要求每个区域只有一个符号，而玫瑰窗要求多个符号。',
+  warnBoxyNonBoxy: '“矩形”和“非矩形”不能同时使用。',
+  warnSolitudeNeedsSymbols: '“唯一符号”需要有符号可数：请同时选择面积数字、多连方或栅栏中的一项。',
+  warnGeminiMingle: '“双子”和“异形相邻”不能同时使用：异形相邻要求相邻区域形状不同，而双子符号要求形状相同。',
+  warnMatchMismatch: '“全同形”和“全异形”不能同时使用。',
+  warnMatchShapes: '“全同形”会让所有区域形状和面积都相同，因此不能与异形相邻、相异、面积分离、不等式、非矩形同时使用。',
+  warnMismatchGemini: '“全异形”和“双子”不能同时使用：双子符号要求形状相同。',
+  warnLoopyNeedsSize: '只靠“回环”无法生成窗户：还需要一条确定岛屿区域的规则（面积数字、面积范围、形状库、多连方、玫瑰窗、唯一符号、栅栏、全同形或矩形）。',
+  warnBoxyNeedsSize: '只靠“矩形”无法生成窗户：矩形总能再切成两个，因此还需要一条确定面积的规则（面积数字、面积范围、形状库、多连方、玫瑰窗或唯一符号）。',
+  h: {
+    withNumber: (n: number) => `带有数字 ${n} 的区域`,
+    withPolyomino: '带有多连方符号的区域',
+    withSymbol: (glyph: string) => `带有 ${glyph} 符号的区域`,
+    cellAt: (row: number, col: number) => `第 ${row} 行第 ${col} 列的格子`,
+    ofSize: (n: number) => `面积为 ${n} 格的区域`,
+    where: (A: string) => `看看 ${A} 附近。`,
+    exactly: (n: number) => `${n} 格`,
+    atLeast: (n: number) => `至少 ${n} 格`,
+    needed: '所需面积',
+    isBorder: '这里是边界。',
+    isSame: '这个格子属于同一区域。',
+    fixedWall: '这是预先画好的边界。',
+    markerWall: '有标记的位置总是边界。',
+    sameSymbol: '同一区域里不会有两个相同符号。这里是边界。',
+    oneSymbol: '每个区域只有一个符号。这里是边界。',
+    pocketCount: '在这里画边界会切出无法由完整区域填满的格子。这个格子属于同一区域。',
+    boxyFill: (A: string) => `${A} 必须是矩形，所以拐角以内的格子全都属于它。这个格子属于同一区域。`,
+    palisade: '栅栏块决定了这条边。',
+    mismatchCount: '形状较小的区域已经被别的区域占用，所以这个区域不能再分割。这个格子属于同一区域。',
+    bricky: '同一个顶点不能汇集四条边界。剩下的边会连接起来。',
+    loopy: '每个顶点汇集的边界数必须是偶数。剩下的边因此确定。',
+    watchtower: '瞭望塔看到的区域数量决定了这条边。',
+    sizeFull: (A: string, n: number) => `${A} 已经有 ${n} 格，不能再扩大。这里是边界。`,
+    mergeConflict: (A: string, B: string) => `${A} 和 ${B} 合并会违反规则。这里是边界。`,
+    forcedExit: (A: string) => `${A} 只能通过这个格子继续扩大。这个格子属于同一区域。`,
+    reachExact: (A: string, target: string) => `${A} 要达到 ${target}，必须用上所有能到达的格子。这个格子属于同一区域。`,
+    shapePlaceWall: (A: string) => `无论把允许的形状怎么放在 ${A} 上，这个格子都不会被包含。这里是边界。`,
+    shapePlaceJoin: (A: string) => `无论把允许的形状怎么放在 ${A} 上，这个格子都会被包含。这个格子属于同一区域。`,
+    lookaheadWall: '如果把这里连起来会立刻违反规则。这里是边界。',
+    lookaheadJoin: '如果在这里画边界会立刻违反规则。这个格子属于同一区域。',
+    bifurcationWall: '假设这里属于同一区域，很快就会产生矛盾。这里是边界。',
+    bifurcationJoin: '假设这里有边界，很快就会产生矛盾。这个格子属于同一区域。',
+    technique: {
+      'fixed-wall': '这是预先画好的边界。',
+      'marker-wall': '有标记的边是边界。',
+      'same-symbol': '两个相同符号永远不在同一个区域。',
+      'one-symbol': '每个区域恰好只有一个符号。',
+      'pocket-count': '在这里画边界会切出无法由完整区域填满的格子。',
+      'boxy-fill': '矩形区域会包含拐角以内的所有格子。',
+      palisade: '栅栏块决定了这条边。',
+      'mismatch-count': '较小的形状都已用掉，所以这个区域不能再分割。',
+      bricky: '同一个顶点不能汇集四条边界。',
+      loopy: '每个顶点汇集的边界数必须是偶数。',
+      watchtower: '瞭望塔的数量决定了这条边。',
+      'size-full': '这个区域已经达到最大面积。',
+      'merge-conflict': '把两侧合并会违反规则，所以这里是边界。',
+      'forced-exit': '这是这个区域唯一能扩大的方向。',
+      'reach-exact': '要达到所需面积，必须用上所有可达的格子。',
+      'shape-place': '摆放允许的形状后，就能确定这个格子。',
+      lookahead: '反过来会立刻违反规则。',
+      bifurcation: '做相反的假设会产生矛盾。',
+    } as Record<string, string>,
+  },
+};
+
+export const M = lang === 'ko' ? ko : lang === 'zh' ? zh : en;
 
 /**
  * Fill static page text: `data-i18n="key"` sets textContent, `data-i18n-title`
