@@ -23,7 +23,7 @@ const MOVE_SLOP = 8;
 /** a second tap on a just-cleared painted cell within this time walls its region instead */
 const DOUBLE_TAP_MS = 320;
 /** Half-side of the square around a grid vertex that starts a wall drag, in cell units. */
-const VERTEX_HIT_RADIUS = 0.075;
+const VERTEX_HIT_RADIUS = 0.125;
 
 export interface BoardCallbacks {
   /** called after any change to the player's marks */
@@ -44,8 +44,8 @@ type Hit = { cell: number };
  *   left-drag (from anywhere) paint: extend the region of the start cell (never across a wall);
  *                           reaching another painted region merges that whole region into it
  *   right button            erase every cell the pointer touches (tap or drag)
- *   drag between vertices   starting within 7.5% of a cell of a grid vertex, drag to an
- *                           adjacent vertex to toggle the wall between them
+ *   drag between vertices   starting within 12.5% of a cell of a grid vertex, drag through
+ *                           adjacent vertices to toggle the walls along the way
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
  *   eraser mode             tap/drag removes paint (walls are removed by tapping them)
  */
@@ -96,9 +96,8 @@ export class Board {
   private gesture: 'none' | 'paint' | 'consumed' | 'wall' = 'none';
   /** left button paints, right button erases */
   private button: 'paint' | 'erase' = 'paint';
-  /** start vertex of the current wall-drag gesture, in grid-vertex coordinates */
-  private wallStart: [number, number] | null = null;
-  private wallDone = false;
+  /** the vertex the current wall-drag gesture last reached, in grid-vertex coordinates */
+  private wallVertex: [number, number] | null = null;
   private brush = 0;
   private longTimer: number | null = null;
   private areaCells: number[] | null = null;
@@ -235,8 +234,7 @@ export class Board {
     this.changed = false;
     this.gesture = 'none';
     this.hint = null;
-    this.wallStart = null;
-    this.wallDone = false;
+    this.wallVertex = null;
     const ps = this.ps;
     this.button = e.button === 2 ? 'erase' : 'paint';
     if (this.button === 'erase') {
@@ -246,9 +244,9 @@ export class Board {
       return;
     }
     if (vertex) {
-      // Left press on a vertex: draw the wall between this vertex and a neighbour.
+      // Left press on a vertex: draw a wall path from this vertex.
       this.gesture = 'wall';
-      this.wallStart = vertex;
+      this.wallVertex = vertex;
       this.lastErase = null;
       return;
     }
@@ -265,15 +263,15 @@ export class Board {
     });
   }
 
-  /** Toggle the wall from the wall gesture's start vertex to an adjacent vertex. */
-  private toggleWallTo(v: [number, number]): void {
+  /** Toggle the wall from the last reached vertex to an adjacent vertex, then advance. */
+  private stepWallTo(v: [number, number]): void {
     const ps = this.ps;
-    const start = this.wallStart;
-    if (!ps || !start || this.wallDone) return;
-    if (Math.abs(v[0] - start[0]) + Math.abs(v[1] - start[1]) !== 1) return;
-    const e = this.edgeFromVertices(start, v);
+    const current = this.wallVertex;
+    if (!ps || !current) return;
+    if (Math.abs(v[0] - current[0]) + Math.abs(v[1] - current[1]) !== 1) return;
+    const e = this.edgeFromVertices(current, v);
     if (e < 0 || ps.fixed[e]) return;
-    this.wallDone = true;
+    this.wallVertex = v;
     this.change(() => ps.toggleWall(e));
   }
 
@@ -281,10 +279,8 @@ export class Board {
     if (!this.ps || e.pointerId !== this.pointerId) return;
     const p = this.pos(e);
     if (this.gesture === 'wall') {
-      if (!this.wallDone) {
-        const v = this.vertexAt(...p);
-        if (v) this.toggleWallTo(v);
-      }
+      const v = this.vertexAt(...p);
+      if (v) this.stepWallTo(v);
       return;
     }
     if (this.button === 'erase') {
@@ -336,12 +332,9 @@ export class Board {
       this.draw();
     }
     if (this.gesture === 'wall') {
-      if (!this.wallDone) {
-        const v = this.vertexAt(...this.pos(e));
-        if (v) this.toggleWallTo(v);
-      }
-      this.wallStart = null;
-      this.wallDone = false;
+      const v = this.vertexAt(...this.pos(e));
+      if (v) this.stepWallTo(v);
+      this.wallVertex = null;
       this.haptics.end(this.changed);
       if (this.changed) this.cb.onChange();
       this.draw();
