@@ -283,6 +283,7 @@ function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: 
   if (kinds.has('difference')) add(M.rule.difference, M.desc.difference);
   if (kinds.has('palisade')) add(M.rule.palisade, M.desc.palisade);
   if (kinds.has('watchtower')) add(M.rule.watchtower, M.desc.watchtower);
+  if (kinds.has('compass')) add(M.rule.compass, M.desc.compass);
   buildGoalBar(p, stars);
   refreshStatus();
   updateButtons();
@@ -328,8 +329,9 @@ function buildGoalBar(p: Puzzle, stars: number): void {
     else if (c.type === 'bricky') specs.set('bricky', () => chip(M.chip.bricky));
     else if (c.type === 'loopy') specs.set('loopy', () => chip(M.chip.loopy));
     else if (c.type === 'watchtower') specs.set('watchtower', () => chip(M.chip.watchtower));
+    else if (c.type === 'compass') specs.set('compass', () => chip(M.chip.compass));
   }
-  for (const k of ['areaNumber', 'range', 'shapeBank', 'rose', 'solitude', 'polyomino', 'boxy', 'nonBoxy', 'gemini', 'delta', 'inequality', 'difference', 'mingle', 'match', 'mismatch', 'palisade', 'watchtower', 'bricky', 'loopy', 'sizeSeparation']) specs.get(k)?.();
+  for (const k of ['areaNumber', 'range', 'shapeBank', 'rose', 'solitude', 'polyomino', 'boxy', 'nonBoxy', 'gemini', 'delta', 'inequality', 'difference', 'mingle', 'match', 'mismatch', 'palisade', 'watchtower', 'compass', 'bricky', 'loopy', 'sizeSeparation']) specs.get(k)?.();
   chip('?', [], 'info').setAttribute('aria-label', M.chip.open);
   goalArea.hidden = false;
   board.layout();

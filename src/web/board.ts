@@ -1,6 +1,6 @@
 import { edgeBetween, type Grid } from '../engine/grid.ts';
 import { parseKey, type ShapeKey } from '../engine/shape.ts';
-import type { Puzzle } from '../engine/types.ts';
+import type { CompassClue, Puzzle } from '../engine/types.ts';
 import type { Hint, Mistake } from './analysis.ts';
 import { Haptics } from './haptics.ts';
 import { HUES, NONE, PlayerState, WALL, huePool } from './model.ts';
@@ -515,7 +515,7 @@ export class Board {
     // cells that carry a clue: their error hatching leaves the middle clear so the clue stays readable
     const clueCells = new Set<number>();
     for (const clue of p.clues) {
-      if (clue.type === 'areaNumber' || clue.type === 'polyomino' || clue.type === 'palisade') clueCells.add(clue.cell);
+      if (clue.type === 'areaNumber' || clue.type === 'polyomino' || clue.type === 'palisade' || clue.type === 'compass') clueCells.add(clue.cell);
       else if (clue.type === 'rose') for (const sym of clue.symbols) clueCells.add(sym.cell);
     }
     for (let c = 0; c < g.cells; c++) {
@@ -568,6 +568,7 @@ export class Board {
       else if (clue.type === 'rose') for (const sym of clue.symbols) this.text(ROSE_GLYPHS[sym.symbol] ?? String(sym.symbol), sym.cell, `${Math.round(s * 0.42)}px sans-serif`);
       else if (clue.type === 'polyomino') this.miniShape(clue.shape, clue.cell);
       else if (clue.type === 'palisade') this.palisadeTile(clue.sides, clue.cell);
+      else if (clue.type === 'compass') this.compassClue(clue);
     }
     ctx.globalAlpha = 1;
     if (lit > 0 && this.complete) this.drawShine();
@@ -876,6 +877,52 @@ export class Board {
       ctx.lineTo(bx, by);
     }
     ctx.stroke();
+  }
+
+  /**
+   * Compass: a small dial split into four sectors by an X. Each specified count
+   * sits in its direction's sector (top = up, bottom = down, left = left,
+   * right = right); an omitted direction leaves its sector empty.
+   */
+  private compassClue(c: CompassClue): void {
+    const g = this.grid!;
+    const x = c.cell % g.w;
+    const y = (c.cell - x) / g.w;
+    const ctx = this.ctx;
+    const cx = this.pad + (x + 0.5) * this.cell;
+    const cy = this.pad + (y + 0.5) * this.cell;
+    const r = this.cell * 0.42;
+    const d = r * Math.SQRT1_2;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = Math.max(1.2, this.cell * 0.028);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.moveTo(cx - d, cy - d);
+    ctx.lineTo(cx + d, cy + d);
+    ctx.moveTo(cx + d, cy - d);
+    ctx.lineTo(cx - d, cy + d);
+    ctx.stroke();
+    ctx.lineJoin = 'round';
+    ctx.fillStyle = INK;
+    ctx.strokeStyle = 'rgba(255,255,255,0.62)';
+    ctx.lineWidth = Math.max(2, this.cell * 0.055);
+    const off = r * 0.54;
+    const sectors: [number | undefined, number, number][] = [
+      [c.up, 0, -off],
+      [c.down, 0, off],
+      [c.left, -off, 0],
+      [c.right, off, 0],
+    ];
+    for (const [n, dx, dy] of sectors) {
+      if (n === undefined) continue;
+      const t = String(n);
+      const size = Math.round(this.cell * (t.length > 1 ? 0.16 : 0.2));
+      ctx.font = `700 ${Math.max(8, size)}px ${CLUE_FONT}`;
+      const tx = cx + dx;
+      const ty = cy + dy + 0.5;
+      ctx.strokeText(t, tx, ty);
+      ctx.fillText(t, tx, ty);
+    }
   }
 
   private miniShape(key: ShapeKey, cell: number): void {

@@ -4,7 +4,7 @@ import { RoseRule } from './rose.ts';
 
 /**
  * Solitude: every region contains exactly one symbol, where a symbol is any
- * cell clue of the puzzle (area number, polyomino tile, palisade tile, rose symbol). It is
+ * cell clue of the puzzle (area number, polyomino tile, palisade tile, compass, rose symbol). It is
  * the one-symbol rose rule over the clue cells: two symbols in one connected
  * area prove a border between them, and a pocket that can no longer reach a
  * symbol proves a merge outward. As in the original it never stands alone.
@@ -22,7 +22,7 @@ export class SolitudeRule extends RoseRule {
 export function symbolCells(clues: Clue[]): number[] {
   const out = new Set<number>();
   for (const c of clues) {
-    if (c.type === 'areaNumber' || c.type === 'polyomino' || c.type === 'palisade') out.add(c.cell);
+    if (c.type === 'areaNumber' || c.type === 'polyomino' || c.type === 'palisade' || c.type === 'compass') out.add(c.cell);
     else if (c.type === 'rose') for (const s of c.symbols) out.add(s.cell);
   }
   return [...out].sort((a, b) => a - b);

@@ -152,6 +152,7 @@ export const TECHNIQUE_LABELS: Record<string, string> = {
   bricky: '한 꼭짓점에 경계선 넷이 모일 수 없으니 남은 변은 이어집니다',
   loopy: '꼭짓점의 경계선 수는 짝수여야 하므로 남은 변이 정해집니다',
   watchtower: '감시탑이 보는 구역 수가 이 변을 정합니다',
+  compass: '나침반 방향의 칸 수가 이미 다 찼으므로 이 변은 경계선입니다',
   'size-full': '이 구역은 이미 최대 넓이이므로 더 넓어질 수 없습니다',
   'merge-conflict': '양쪽을 합치면 규칙에 어긋나므로 경계선입니다',
   'forced-exit': '이 구역이 더 커질 수 있는 길이 이 한 곳뿐입니다',

@@ -197,6 +197,24 @@ export interface WatchtowerClue {
   count: number;
 }
 
+/**
+ * Compass: the number for a direction is how many cells of the clue cell's
+ * region lie strictly in that direction — above (smaller row), below (larger
+ * row), left (smaller column) or right (larger column) of the clue cell. The
+ * clue cell itself is not counted, and a cell in a quadrant counts for both of
+ * its directions. An omitted direction is unconstrained; an explicit 0 means
+ * no cell of the region lies in that direction. A Compass clue is a cell clue:
+ * it cannot be generated, only imported, and it counts as a symbol for Solitude.
+ */
+export interface CompassClue {
+  type: 'compass';
+  cell: number;
+  up?: number;
+  down?: number;
+  left?: number;
+  right?: number;
+}
+
 /** Difference: the edge is a border, and the two regions' areas differ by exactly `value` (0 = equal). */
 export interface DifferenceClue {
   type: 'difference';
@@ -224,7 +242,8 @@ export type Clue =
   | PalisadeClue
   | BrickyClue
   | LoopyClue
-  | WatchtowerClue;
+  | WatchtowerClue
+  | CompassClue;
 
 export interface Puzzle {
   width: number;

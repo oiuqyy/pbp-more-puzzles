@@ -68,6 +68,14 @@ export function render(puzzle: Puzzle, labels?: Labels): string {
       case 'watchtower':
         globals.push(`watchtower @(${c.x},${c.y}): ${c.count}`);
         break;
+      case 'compass': {
+        cellText[c.cell] = 'C';
+        const dirs = ['up', 'down', 'left', 'right']
+          .filter((d) => c[d as 'up' | 'down' | 'left' | 'right'] !== undefined)
+          .map((d) => `${d[0]}${c[d as 'up' | 'down' | 'left' | 'right']}`);
+        globals.push(`compass @${c.cell}: ${dirs.join(' ') || '-'}`);
+        break;
+      }
       case 'boxy':
         globals.push('boxy');
         break;

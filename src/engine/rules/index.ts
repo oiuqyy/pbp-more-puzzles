@@ -2,6 +2,7 @@ import type { Grid } from '../grid.ts';
 import type { Clue, Puzzle } from '../types.ts';
 import { BoxyRule, NonBoxyRule } from './boxy.ts';
 import { DifferenceRule, InequalityRule } from './compare.ts';
+import { CompassRule } from './compass.ts';
 import { CoreRule } from './core.ts';
 import { RoseRule } from './rose.ts';
 import { SolitudeRule } from './solitude.ts';
@@ -57,6 +58,8 @@ export function buildRules(puzzle: Puzzle, grid: Grid): Rule[] {
   if (ofType(puzzle.clues, 'loopy').length) rules.push(new LoopyRule());
   const wt = ofType(puzzle.clues, 'watchtower');
   if (wt.length) rules.push(new WatchtowerRule(wt, grid));
+  const compass = ofType(puzzle.clues, 'compass');
+  if (compass.length) rules.push(new CompassRule(compass, grid));
   const diff = ofType(puzzle.clues, 'difference');
   if (diff.length) rules.push(new DifferenceRule(diff, grid));
   rules.push(new CoreRule(rules.slice()));

@@ -7,7 +7,7 @@ import { edgeBetween, neighbourInDirection, vertexCells, vertexEdges } from '../
 import { isRectangle } from '../engine/rules/boxy.ts';
 import { palisadeAllowedSides } from '../engine/rules/topo.ts';
 import { canonical, parseKey, regionKey, shapeSize } from '../engine/shape.ts';
-import type { Puzzle } from '../engine/types.ts';
+import type { CompassClue, Puzzle } from '../engine/types.ts';
 
 /**
  * Bridge between the player's marks and the puzzle engine: completion in
@@ -114,6 +114,7 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
   let loopy = false;
   const palisades: { cell: number; sides: number }[] = [];
   const towers: { x: number; y: number; count: number }[] = [];
+  const compasses: CompassClue[] = [];
   let boxy = false;
   let nonBoxy = false;
   for (const c of puzzle.clues) {
@@ -169,6 +170,9 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
       case 'watchtower':
         towers.push({ x: c.x, y: c.y, count: c.count });
         break;
+      case 'compass':
+        compasses.push(c);
+        break;
       case 'boxy':
         boxy = true;
         break;
@@ -190,9 +194,56 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
   const minSize = Math.max(rangeMin, bank ? bankMin : 1);
   const maxSize = Math.min(rangeMax, bank ? bankMax : Infinity);
   // Solitude counts every cell clue as a symbol
-  const symbolCells = new Set<number>([...numbers.keys(), ...polys.keys(), ...palisades.map((p) => p.cell)]);
+  const symbolCells = new Set<number>([...numbers.keys(), ...polys.keys(), ...palisades.map((p) => p.cell), ...compasses.map((c) => c.cell)]);
   if (rose) for (let c = 0; c < g.cells; c++) if (rose.symbolOf[c] >= 0) symbolCells.add(c);
   const symbolCount = (cells: number[]) => cells.filter((c) => symbolCells.has(c)).length;
+  const compassByCell = new Map<number, CompassClue[]>();
+  for (const c of compasses) compassByCell.set(c.cell, [...(compassByCell.get(c.cell) ?? []), c]);
+  /** Directional same-region counts of `cells` around a compass clue. */
+  const directional = (cells: number[], c: CompassClue) => {
+    const qx = c.cell % g.w;
+    const qy = (c.cell - qx) / g.w;
+    let up = 0;
+    let down = 0;
+    let left = 0;
+    let right = 0;
+    for (const cell of cells) {
+      const x = cell % g.w;
+      const y = (cell - x) / g.w;
+      if (y < qy) up++;
+      if (y > qy) down++;
+      if (x < qx) left++;
+      if (x > qx) right++;
+    }
+    return { up, down, left, right };
+  };
+  const compassBelow = (cells: number[], c: CompassClue) => {
+    const d = directional(cells, c);
+    return (
+      (c.up !== undefined && d.up < c.up) ||
+      (c.down !== undefined && d.down < c.down) ||
+      (c.left !== undefined && d.left < c.left) ||
+      (c.right !== undefined && d.right < c.right)
+    );
+  };
+  const compassAbove = (cells: number[], c: CompassClue) => {
+    const d = directional(cells, c);
+    return (
+      (c.up !== undefined && d.up > c.up) ||
+      (c.down !== undefined && d.down > c.down) ||
+      (c.left !== undefined && d.left > c.left) ||
+      (c.right !== undefined && d.right > c.right)
+    );
+  };
+  const compassExact = (cells: number[], c: CompassClue) => {
+    const d = directional(cells, c);
+    return (
+      (c.up !== undefined && d.up !== c.up) ||
+      (c.down !== undefined && d.down !== c.down) ||
+      (c.left !== undefined && d.left !== c.left) ||
+      (c.right !== undefined && d.right !== c.right)
+    );
+  };
 
   const groups = (labels: Int32Array): number[][] => {
     const out: number[][] = [];
@@ -227,6 +278,7 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
       if (num !== undefined && n < num) v = true;
       const pk = polys.get(c);
       if (pk !== undefined && (n < shapeSize(pk) || (n === shapeSize(pk) && key !== pk))) v = true;
+      for (const cc of compassByCell.get(c) ?? []) if (compassBelow(cells, cc)) v = true;
     }
     if (rose && symbolMask(cells).mask !== (1 << rose.k) - 1) v = true;
     if (solitude && symbolCount(cells) === 0) v = true;
@@ -256,6 +308,7 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
         ps2.add(pk);
         if (n > shapeSize(pk)) v = true;
       }
+      for (const cc of compassByCell.get(c) ?? []) if (compassAbove(cells, cc)) v = true;
     }
     if (nums.size > 1 || ps2.size > 1) v = true;
     if (rose && symbolMask(cells).dup) v = true;
@@ -281,6 +334,7 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
       if (num !== undefined && num !== n) v = true;
       const pk = polys.get(c);
       if (pk !== undefined && pk !== key) v = true;
+      for (const cc of compassByCell.get(c) ?? []) if (compassExact(cells, cc)) v = true;
     }
     if (rose) {
       const { mask, dup } = symbolMask(cells);
@@ -429,6 +483,7 @@ function describe(puzzle: Puzzle, cells: number[], grid: PlayerState['grid']): s
   for (const c of puzzle.clues) {
     if (c.type === 'areaNumber' && set.has(c.cell)) return M.h.withNumber(c.value);
     if (c.type === 'polyomino' && set.has(c.cell)) return M.h.withPolyomino;
+    if (c.type === 'compass' && set.has(c.cell)) return M.h.withCompass;
     if (c.type === 'rose') for (const s of c.symbols) if (set.has(s.cell)) return M.h.withSymbol(ROSE_GLYPHS[s.symbol] ?? '');
   }
   if (cells.length === 1) {
@@ -464,6 +519,8 @@ function explain(technique: string, value: 'wall' | 'join', A: string, B: string
       return h.loopy;
     case 'watchtower':
       return h.watchtower;
+    case 'compass':
+      return h.compass;
     case 'size-full':
       return h.sizeFull(A, n);
     case 'merge-conflict':
@@ -527,7 +584,7 @@ export function nextHint(engine: Engine, ps: PlayerState, solution: ArrayLike<nu
   // the "subject" is the side with more information (a clue, or more cells)
   const clueCells = new Set<number>();
   for (const c of engine.puzzle.clues) {
-    if (c.type === 'areaNumber' || c.type === 'polyomino' || c.type === 'palisade') clueCells.add(c.cell);
+    if (c.type === 'areaNumber' || c.type === 'polyomino' || c.type === 'palisade' || c.type === 'compass') clueCells.add(c.cell);
     if (c.type === 'rose') for (const s of c.symbols) clueCells.add(s.cell);
   }
   const info = (cells: number[]) => cells.filter((c) => clueCells.has(c)).length * 100 + cells.length;
