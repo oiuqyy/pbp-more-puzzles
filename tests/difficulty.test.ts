@@ -13,7 +13,8 @@ test('imported records use their own stars/difficulty without defaulting', () =>
   assert.equal(recordLevel({ stars: 4, difficulty: 4 }), 4);
   assert.equal(recordLevel({ stars: 6 }), 6);
   assert.equal(recordLevel({ difficulty: 2 }), 2);
-  // stars first, then difficulty; invalid values never fall back to 1
+  // difficulty first (the library's canonical field), then stars; invalid values never fall back to 1
+  assert.equal(recordLevel({ difficulty: 1, stars: 4 }), 1);
   assert.equal(recordLevel({ stars: 9, difficulty: 5 }), 5);
   assert.equal(recordLevel({ stars: 2.5, difficulty: 3 }), 3);
   assert.equal(recordLevel({ stars: 0, difficulty: 8 }), null);

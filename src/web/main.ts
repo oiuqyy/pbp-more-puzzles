@@ -714,9 +714,9 @@ function renderLibrary(): void {
       play.setAttribute('aria-label', `${M.play}: ${entry.title}`);
       play.addEventListener('click', (e) => {
         e.stopPropagation();
-        libraryDialog.close();
         try {
           loadPuzzleRecord(entry.record);
+          libraryDialog.close();
         } catch (err) {
           warn(M.importError(errorText(err)), M.importErrorTitle);
         }

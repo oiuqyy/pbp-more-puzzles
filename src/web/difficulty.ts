@@ -13,10 +13,11 @@ export function difficultyLevel(value: unknown): DifficultyLevel | null {
 }
 
 /**
- * Difficulty of an imported puzzle record. The record's own `stars`/`difficulty`
- * metadata is used as-is; a record without either (or with an invalid one) has
- * no level, even though the star display later defaults it to 1.
+ * Difficulty of an imported puzzle record. `difficulty` is the canonical field
+ * used by the library, with `stars` as its fallback. Values are used as-is; a
+ * record without either (or with an invalid one) has no level, even though the
+ * star display later defaults it to 1.
  */
 export function recordLevel(record: { stars?: unknown; difficulty?: unknown }): DifficultyLevel | null {
-  return difficultyLevel(record.stars) ?? difficultyLevel(record.difficulty);
+  return difficultyLevel(record.difficulty) ?? difficultyLevel(record.stars);
 }
