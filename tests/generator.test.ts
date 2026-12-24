@@ -57,7 +57,7 @@ for (const c of combos) {
     assert.ok(r.analysis.solved);
     assert.ok(sameLabels(r.analysis.labels!, r.solution));
     // every clue kind used is one that was requested
-    for (const clue of r.puzzle.clues) assert.ok(c.rules.includes(clue.type));
+    for (const clue of r.puzzle.clues) assert.ok((c.rules as readonly string[]).includes(clue.type));
   });
 }
 

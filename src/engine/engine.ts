@@ -42,6 +42,12 @@ function validate(p: Puzzle, g: Grid): void {
       case 'watchtower':
         if (!Number.isInteger(c.x) || !Number.isInteger(c.y) || c.x < 0 || c.y < 0 || c.x > g.w || c.y > g.h) throw new Error('bad watchtower clue');
         break;
+      case 'compass':
+        if (!cellOk(c.cell)) throw new Error('bad compass clue');
+        for (const n of [c.up, c.down, c.left, c.right]) {
+          if (n !== undefined && (!Number.isInteger(n) || n < 0)) throw new Error('bad compass clue');
+        }
+        break;
       default:
         break;
     }
