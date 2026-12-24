@@ -24,6 +24,38 @@ const MOVE_SLOP = 8;
 const DOUBLE_TAP_MS = 320;
 /** Radius of the circle around a grid vertex that starts a wall drag, in cell units. */
 const VERTEX_HIT_RADIUS = 0.3;
+/** Distance within which a right-button stroke removes a player-drawn wall, in cell units. */
+const WALL_ERASE_RADIUS = 0.15;
+
+function distSqToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2)) : 0;
+  const qx = x1 + t * dx;
+  const qy = y1 + t * dy;
+  return (px - qx) ** 2 + (py - qy) ** 2;
+}
+
+function segmentsCross(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): boolean {
+  const cross = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) => (qx - px) * (ry - py) - (qy - py) * (rx - px);
+  const d1 = cross(ax, ay, bx, by, cx, cy);
+  const d2 = cross(ax, ay, bx, by, dx, dy);
+  const d3 = cross(cx, cy, dx, dy, ax, ay);
+  const d4 = cross(cx, cy, dx, dy, bx, by);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+function strokeTouchesWall(ax: number, ay: number, bx: number, by: number, wx1: number, wy1: number, wx2: number, wy2: number): boolean {
+  if (segmentsCross(ax, ay, bx, by, wx1, wy1, wx2, wy2)) return true;
+  const r2 = WALL_ERASE_RADIUS ** 2;
+  return (
+    distSqToSegment(ax, ay, wx1, wy1, wx2, wy2) <= r2 ||
+    distSqToSegment(bx, by, wx1, wy1, wx2, wy2) <= r2 ||
+    distSqToSegment(wx1, wy1, ax, ay, bx, by) <= r2 ||
+    distSqToSegment(wx2, wy2, ax, ay, bx, by) <= r2
+  );
+}
 
 export interface BoardCallbacks {
   /** called after any change to the player's marks */
@@ -43,7 +75,8 @@ type Hit = { cell: number };
  *   double-tap painted cell walls the whole region (the first tap's erase is taken back)
  *   left-drag (from anywhere) paint: extend the region of the start cell (never across a wall);
  *                           reaching another painted region merges that whole region into it
- *   right button            erase every cell the pointer touches (tap or drag)
+ *   right button            erase every cell the pointer touches, and remove any drawn
+ *                           wall the stroke touches or crosses
  *   drag between vertices   starting within a 30%-cell-radius circle of a grid vertex, drag through
  *                           adjacent vertices to toggle the walls along the way
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
@@ -90,6 +123,7 @@ export class Board {
   // gesture state
   private pointerId = -1;
   private downPos: [number, number] = [0, 0];
+  private lastPos: [number, number] = [0, 0];
   private downHit: Hit | null = null;
   private moved = false;
   private changed = false;
@@ -210,6 +244,30 @@ export class Board {
     return -1;
   }
 
+  /** Erase any painted cell at the end point and any drawn wall the stroke touches/crosses. */
+  private eraseAlong(from: [number, number], to: [number, number]): void {
+    const ps = this.ps;
+    const g = this.grid;
+    if (!ps || !g) return;
+    const hit = this.hit(...to);
+    if (hit && ps.paint[hit.cell]) this.change(() => ps.erasePaint(hit.cell));
+    const ax = (from[0] - this.pad) / this.cell;
+    const ay = (from[1] - this.pad) / this.cell;
+    const bx = (to[0] - this.pad) / this.cell;
+    const by = (to[1] - this.pad) / this.cell;
+    for (let e = 0; e < g.edges; e++) {
+      if (ps.fixed[e] || ps.edge[e] !== WALL) continue;
+      const a = g.edgeA[e];
+      const x = a % g.w;
+      const y = (a - x) / g.w;
+      if (g.edgeB[e] === a + 1) {
+        if (strokeTouchesWall(ax, ay, bx, by, x + 1, y, x + 1, y + 1)) this.change(() => ps.setEdge(e, NONE));
+      } else {
+        if (strokeTouchesWall(ax, ay, bx, by, x, y + 1, x + 1, y + 1)) this.change(() => ps.setEdge(e, NONE));
+      }
+    }
+  }
+
   private pos(e: PointerEvent): [number, number] {
     const r = this.canvas.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top];
@@ -229,6 +287,7 @@ export class Board {
     this.stage.setPointerCapture(e.pointerId);
     this.haptics.begin();
     this.downPos = p;
+    this.lastPos = p;
     this.downHit = hit;
     this.moved = false;
     this.changed = false;
@@ -238,9 +297,9 @@ export class Board {
     const ps = this.ps;
     this.button = e.button === 2 ? 'erase' : 'paint';
     if (this.button === 'erase') {
-      // The right button is a direct eraser: touching a painted cell clears it.
+      // The right button erases cells it touches and removes drawn walls it crosses.
       this.lastErase = null;
-      if (ps.paint[hit!.cell]) this.change(() => ps.erasePaint(hit!.cell));
+      this.eraseAlong(p, p);
       return;
     }
     if (vertex) {
@@ -284,8 +343,8 @@ export class Board {
       return;
     }
     if (this.button === 'erase') {
-      const hit = this.hit(...p);
-      if (hit && this.ps.paint[hit.cell]) this.change(() => this.ps!.erasePaint(hit.cell));
+      this.eraseAlong(this.lastPos, p);
+      this.lastPos = p;
       return;
     }
     if (!this.moved && Math.hypot(p[0] - this.downPos[0], p[1] - this.downPos[1]) > MOVE_SLOP) {
@@ -344,6 +403,7 @@ export class Board {
     const hit = this.downHit;
     if (!ps || !hit) return;
     if (this.button === 'erase') {
+      this.eraseAlong(this.lastPos, this.pos(e));
       this.haptics.end(this.changed);
       if (this.changed) this.cb.onChange();
       this.draw();
