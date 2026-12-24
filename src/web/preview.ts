@@ -64,6 +64,13 @@ export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): vo
     const e = edgeOf(ref);
     if (e >= 0) fixedEdges.add(e);
   }
+  // Edge-marker clues (Gemini/Delta/Inequality/Difference) are themselves walls
+  // in the played puzzle, so show them as given walls in the preview too.
+  for (const clue of puzzle.clues) {
+    if (clue.type !== 'gemini' && clue.type !== 'delta' && clue.type !== 'inequality' && clue.type !== 'difference') continue;
+    const e = edgeOf(clue.edge);
+    if (e >= 0) fixedEdges.add(e);
+  }
 
   // undecided cell borders: the cutting lines of the empty window
   ctx.strokeStyle = 'rgba(30,25,40,0.28)';
