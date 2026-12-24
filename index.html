@@ -78,6 +78,20 @@
         <button type="button" id="warn-close" class="primary" data-i18n="ok">확인</button>
       </div>
     </dialog>
+    <dialog id="library-dialog">
+      <div class="dialog-head">
+        <strong data-i18n="originals">원작 퍼즐</strong>
+        <button type="button" id="library-close" class="icon small-icon" data-i18n-aria="close" data-i18n-title="close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      </div>
+      <p class="muted" data-i18n="libraryHint">플레이할 퍼즐을 고르세요.</p>
+      <select id="library-select" size="12" style="width:100%;min-width:300px"></select>
+      <div class="dialog-actions">
+        <button type="button" id="library-cancel" data-i18n="cancel">취소</button>
+        <button type="button" id="library-load" class="primary" data-i18n="load">불러오기</button>
+      </div>
+    </dialog>
     <div id="app">
       <main id="board-wrap">
         <div class="goal-area" id="goal-area" hidden>
@@ -160,6 +174,7 @@
           <label><span data-i18n="seed">seed</span> <input type="text" id="seed" data-i18n-placeholder="seedPlaceholder" placeholder="비우면 랜덤" /></label>
           <button type="submit" id="generate" data-i18n="generate">창 만들기</button>
           <button type="button" id="import" data-i18n="importPuzzle">퍼즐 가져오기</button>
+          <button type="button" id="originals" data-i18n="originals">원작 퍼즐</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden />
           <div id="gen-status" class="muted"></div>
         </form>

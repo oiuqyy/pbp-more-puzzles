@@ -142,6 +142,9 @@ const ko = {
   generate: '창 만들기',
   importPuzzle: '퍼즐 가져오기',
   importError: (m: string) => `퍼즐을 가져오지 못했습니다: ${m}`,
+  originals: '원작 퍼즐',
+  libraryHint: '플레이할 퍼즐을 고르세요.',
+  load: '불러오기',
   // rule descriptions (goal dialog)
   desc: {
     fixedWalls: '미리 그어진 경계선을 사이에 두고 같은 구역이 될 수 없다.',
@@ -367,6 +370,9 @@ const en: typeof ko = {
   generate: 'Build window',
   importPuzzle: 'Import puzzle',
   importError: (m: string) => `Could not import the puzzle: ${m}`,
+  originals: 'Original puzzles',
+  libraryHint: 'Choose a puzzle to play.',
+  load: 'Load',
   desc: {
     fixedWalls: 'Two cells on either side of a pre-drawn border are never in the same region.',
     areaNumber: 'A region containing a number has exactly that many cells.',
@@ -587,6 +593,9 @@ const zh: typeof ko = {
   generate: '生成窗户',
   importPuzzle: '导入题目',
   importError: (m: string) => `导入题目失败：${m}`,
+  originals: '原版题库',
+  libraryHint: '选择一道题目开始。',
+  load: '载入',
   desc: {
     fixedWalls: '由预先画好的边界隔开的两个格子永远不属于同一区域。',
     areaNumber: '带有数字的区域，其格数恰好等于该数字。',

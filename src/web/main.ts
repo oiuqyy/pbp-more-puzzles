@@ -28,6 +28,7 @@ const coach = $('coach');
 const revealDialog = $<HTMLDialogElement>('reveal-dialog');
 const revealBtn = $<HTMLButtonElement>('reveal');
 const warnDialog = $<HTMLDialogElement>('warn-dialog');
+const libraryDialog = $<HTMLDialogElement>('library-dialog');
 
 /** A warning the user has to see: shown as a modal, not a status line. */
 function warn(text: string, title = M.warnTitle): void {
@@ -444,9 +445,10 @@ interface ImportedPuzzle {
   title?: string;
 }
 
+let importedBank: ImportedPuzzle[] = [];
+
 /** Load one of the converted original-game puzzles (or any puzzle in this shape). */
-function loadImported(raw: unknown): void {
-  const item = (Array.isArray(raw) ? raw[0] : raw) as ImportedPuzzle | Puzzle | undefined;
+function loadPuzzleRecord(item: ImportedPuzzle | Puzzle): void {
   if (!item || typeof item !== 'object') throw new Error('empty JSON');
   const record = item as ImportedPuzzle;
   const p = ('puzzle' in item ? record.puzzle : item) as Puzzle | undefined;
@@ -471,6 +473,42 @@ function loadImported(raw: unknown): void {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
+function fillLibrary(items: ImportedPuzzle[]): void {
+  importedBank = items;
+  const select = $<HTMLSelectElement>('library-select');
+  select.replaceChildren();
+  let group: HTMLOptGroupElement | null = null;
+  let category = '';
+  items.forEach((item, i) => {
+    const label = item.id ?? item.title ?? `Puzzle ${i + 1}`;
+    const cut = label.lastIndexOf('/');
+    if (cut >= 0 && label.slice(0, cut) !== category) {
+      category = label.slice(0, cut);
+      group = document.createElement('optgroup');
+      group.label = category;
+      select.append(group);
+    }
+    const opt = document.createElement('option');
+    opt.value = String(i);
+    const diff = Math.round(Number(item.stars ?? item.difficulty ?? 0));
+    const stars = Number.isFinite(diff) && diff > 0 ? ` · ${'★'.repeat(Math.max(0, Math.min(7, diff)))}` : '';
+    opt.textContent = (cut >= 0 ? label.slice(cut + 1) : label) + stars;
+    (cut >= 0 && group ? group : select).append(opt);
+  });
+  select.selectedIndex = 0;
+}
+
+function loadImported(raw: unknown): void {
+  const list = (Array.isArray(raw) ? raw : [raw]) as (ImportedPuzzle | Puzzle)[];
+  if (!list.length) throw new Error('empty JSON');
+  if (list.length === 1) {
+    loadPuzzleRecord(list[0]);
+    return;
+  }
+  fillLibrary(list as ImportedPuzzle[]);
+  libraryDialog.showModal();
+}
+
 $('import').addEventListener('click', () => $<HTMLInputElement>('import-file').click());
 $('import-file').addEventListener('change', async () => {
   const input = $<HTMLInputElement>('import-file');
@@ -482,6 +520,35 @@ $('import-file').addEventListener('change', async () => {
   } catch (e) {
     warn(M.importError(e instanceof Error ? e.message : String(e)));
   }
+});
+$('originals').addEventListener('click', async () => {
+  try {
+    if (!importedBank.length) {
+      const res = await fetch(new URL('./puzzles/originals.json?v=20261224', document.baseURI));
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!Array.isArray(data)) throw new Error('bad puzzle library');
+      fillLibrary(data);
+    }
+    libraryDialog.showModal();
+  } catch (e) {
+    warn(M.importError(e instanceof Error ? e.message : String(e)));
+  }
+});
+$('library-load').addEventListener('click', () => {
+  const item = importedBank[Number($<HTMLSelectElement>('library-select').value)];
+  if (!item) return;
+  libraryDialog.close();
+  try {
+    loadPuzzleRecord(item);
+  } catch (e) {
+    warn(M.importError(e instanceof Error ? e.message : String(e)));
+  }
+});
+$('library-cancel').addEventListener('click', () => libraryDialog.close());
+$('library-close').addEventListener('click', () => libraryDialog.close());
+libraryDialog.addEventListener('click', (e) => {
+  if (e.target === libraryDialog) libraryDialog.close();
 });
 
 // The finished window offers the next one (same settings, fresh seed) and a share.
