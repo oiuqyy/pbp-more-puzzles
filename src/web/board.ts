@@ -39,12 +39,11 @@ type Hit = { cell: number; zone: 'inner' | 'band'; edge: number };
  * the gesture is decided by what happens next, so a drag that starts near a
  * border never leaves a stray wall behind:
  *   tap empty cell          start a new paint region (auto colour)
- *   tap painted cell        erase that cell (press-and-drag from it extends instead)
+ *   tap painted cell        erase that cell
  *   double-tap painted cell walls the whole region (the first tap's erase is taken back)
- *   drag (from anywhere)    paint: extend the region of the start cell (never across a wall);
- *                           if the drag's first new cell is already part of that same
- *                           region, the whole stroke erases instead (a quick way to clear
- *                           a region without switching to eraser mode)
+ *   left-drag (from anywhere) paint: extend the region of the start cell (never across a wall);
+ *                           reaching another painted region merges that whole region into it
+ *   right button            erase every cell the pointer touches (tap or drag)
  *   tap on a border         toggle a wall, applied on release (no dragging along borders)
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
  *   eraser mode             tap/drag removes paint (walls are removed by tapping them)
@@ -94,8 +93,8 @@ export class Board {
   private moved = false;
   private changed = false;
   private gesture: 'none' | 'paint' | 'consumed' = 'none';
-  /** decided lazily, the first time a paint drag reaches a cell other than the start cell */
-  private dragMode: 'extend' | 'erase' | null = null;
+  /** left button paints, right button erases */
+  private button: 'paint' | 'erase' = 'paint';
   private brush = 0;
   private longTimer: number | null = null;
   private areaCells: number[] | null = null;
@@ -193,6 +192,7 @@ export class Board {
 
   private onDown(e: PointerEvent): void {
     if (!this.ps || this.reveal || this.pointerId !== -1) return;
+    if (e.button !== 0 && e.button !== 2) return;
     const p = this.pos(e);
     const hit = this.hit(...p);
     if (!hit) return;
@@ -205,9 +205,15 @@ export class Board {
     this.moved = false;
     this.changed = false;
     this.gesture = 'none';
-    this.dragMode = null;
     this.hint = null;
     const ps = this.ps;
+    this.button = e.button === 2 ? 'erase' : 'paint';
+    if (this.button === 'erase') {
+      // The right button is a direct eraser: touching a painted cell clears it.
+      this.lastErase = null;
+      if (ps.paint[hit.cell]) this.change(() => ps.erasePaint(hit.cell));
+      return;
+    }
     // Nothing is changed yet: a wall waits for release, paint waits for a tap or a move.
     this.brush = this.eraser ? 0 : ps.paint[hit.cell];
     if (hit.zone === 'band' || this.eraser) return;
@@ -223,6 +229,11 @@ export class Board {
   private onMove(e: PointerEvent): void {
     if (!this.ps || e.pointerId !== this.pointerId) return;
     const p = this.pos(e);
+    if (this.button === 'erase') {
+      const hit = this.hit(...p);
+      if (hit && this.ps.paint[hit.cell]) this.change(() => this.ps!.erasePaint(hit.cell));
+      return;
+    }
     if (!this.moved && Math.hypot(p[0] - this.downPos[0], p[1] - this.downPos[1]) > MOVE_SLOP) {
       this.moved = true;
       this.cancelLongPress();
@@ -231,7 +242,7 @@ export class Board {
     const ps = this.ps;
     const start = this.downHit!;
     if (this.gesture === 'none') {
-      // First movement decides: every drag is a paint (or erase) stroke from the start cell.
+      // Left drag: paint from the start cell (or erase along the stroke in eraser mode).
       this.gesture = 'paint';
       if (this.eraser) {
         if (ps.paint[start.cell]) this.change(() => ps.erasePaint(start.cell));
@@ -248,17 +259,9 @@ export class Board {
       return;
     }
     if (!this.brush) return;
-    if (this.dragMode === null && hit.cell !== start.cell) {
-      // The first cell the drag actually reaches (not just any sample still inside
-      // the start cell) decides the rest of the stroke: onto the same region reads
-      // as "erase this", onto anything else keeps extending/filling as before.
-      this.dragMode = ps.paint[hit.cell] === this.brush ? 'erase' : 'extend';
-      // The stroke started on the region too, so it erases like the rest of it.
-      if (this.dragMode === 'erase' && ps.paint[start.cell]) this.change(() => ps.erasePaint(start.cell));
-    }
-    if (this.dragMode === 'erase') {
-      if (ps.paint[hit.cell]) this.change(() => ps.erasePaint(hit.cell));
-    } else if (ps.canExtend(hit.cell, this.brush)) {
+    // `extend` absorbs an entire other region when the stroke reaches it; a cell
+    // already in the same region is simply left alone.
+    if (ps.canExtend(hit.cell, this.brush)) {
       // A blocked stroke (across a wall) changes nothing and leaves no undo step.
       this.change(() => ps.extend(hit.cell, this.brush));
     }
@@ -277,6 +280,12 @@ export class Board {
     const ps = this.ps;
     const hit = this.downHit;
     if (!ps || !hit) return;
+    if (this.button === 'erase') {
+      this.haptics.end(this.changed);
+      if (this.changed) this.cb.onChange();
+      this.draw();
+      return;
+    }
     const tap = !this.moved && this.gesture === 'none';
     const now = performance.now();
     const doubleTap = tap && hit.zone === 'inner' && this.lastErase !== null && this.lastErase.cell === hit.cell && now - this.lastErase.at < DOUBLE_TAP_MS;
