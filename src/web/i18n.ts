@@ -166,6 +166,7 @@ const ko = {
   groupNone: '그룹 없음',
   groupCategory: '분류',
   groupDifficulty: '난이도',
+  groupDirectory: '디렉터리',
   groupUngrouped: '미분류',
   unrated: '미평가',
   difficultyGroup: (value: string) => `난이도 ${value}`,
@@ -178,6 +179,9 @@ const ko = {
   metaRules: '규칙',
   play: '시작',
   playTitle: '이 퍼즐 바로 시작',
+  nextPuzzle: '다음 문제',
+  nextPuzzleTitle: '라이브러리를 열어 다음 퍼즐을 고릅니다',
+  nextPuzzleDisabled: '먼저 라이브러리를 가져오세요',
   // rule descriptions (goal dialog)
   desc: {
     fixedWalls: '미리 그어진 경계선을 사이에 두고 같은 구역이 될 수 없다.',
@@ -432,6 +436,7 @@ const en: typeof ko = {
   groupNone: 'No grouping',
   groupCategory: 'Category',
   groupDifficulty: 'Difficulty',
+  groupDirectory: 'Directory',
   groupUngrouped: 'Ungrouped',
   unrated: 'Unrated',
   difficultyGroup: (value: string) => `Difficulty ${value}`,
@@ -444,6 +449,9 @@ const en: typeof ko = {
   metaRules: 'Rules',
   play: 'Play',
   playTitle: 'Play this puzzle now',
+  nextPuzzle: 'Next puzzle',
+  nextPuzzleTitle: 'Open the library to pick the next puzzle',
+  nextPuzzleDisabled: 'Import a library first',
   desc: {
     fixedWalls: 'Two cells on either side of a pre-drawn border are never in the same region.',
     areaNumber: 'A region containing a number has exactly that many cells.',
@@ -693,6 +701,7 @@ const zh: typeof ko = {
   groupNone: '不分组',
   groupCategory: '类别',
   groupDifficulty: '难度',
+  groupDirectory: '目录',
   groupUngrouped: '未分类',
   unrated: '未评级',
   difficultyGroup: (value: string) => `难度 ${value}`,
@@ -705,6 +714,9 @@ const zh: typeof ko = {
   metaRules: '规则',
   play: '开始',
   playTitle: '直接开始这道题',
+  nextPuzzle: '下一题',
+  nextPuzzleTitle: '打开题库选择下一道题',
+  nextPuzzleDisabled: '请先导入题库',
   desc: {
     fixedWalls: '由预先画好的边界隔开的两个格子永远不属于同一区域。',
     areaNumber: '带有数字的区域，其格数恰好等于该数字。',

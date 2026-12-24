@@ -12,7 +12,7 @@
 import type { Puzzle } from '../engine/types.ts';
 
 export type LibrarySort = 'title' | 'number' | 'difficulty';
-export type LibraryGrouping = 'none' | 'group' | 'difficulty';
+export type LibraryGrouping = 'none' | 'group' | 'difficulty' | 'directory';
 export type LibraryDirection = 'asc' | 'desc';
 
 export interface LibraryEntry {
@@ -46,6 +46,29 @@ export interface LibrarySection {
   /** Difficulty when grouping by difficulty; null for the unrated bucket or other modes. */
   difficulty: number | null;
   entries: LibraryEntry[];
+}
+
+/**
+ * One folder of the directory view. The tree is built from entry ids (the
+ * folder path of the source file), never from the explicit `group` metadata.
+ */
+export interface LibraryDirectoryNode {
+  /** Folder name; '' for the synthetic root. */
+  name: string;
+  /** Folder path from the root, joined with '/'; '' for the root. */
+  path: string;
+  /** 0 for the root, 1 for top-level folders, and so on. */
+  depth: number;
+  /** Subfolders in natural order (folders always come before loose files). */
+  folders: LibraryDirectoryNode[];
+  /** File rows directly in this folder, in the order they were given. */
+  entries: LibraryEntry[];
+}
+
+/** Whether a library row is the preview selection and/or the puzzle being played. */
+export interface LibraryRowFlags {
+  selected: boolean;
+  active: boolean;
 }
 
 export type LibraryErrorCode = 'empty' | 'shape' | 'entry' | 'puzzle' | 'solution';
@@ -235,7 +258,7 @@ export function sortEntries(entries: readonly LibraryEntry[], sort: LibrarySort,
 }
 
 /** Split already-sorted entries into sections. Section order is fixed and predictable. */
-export function groupEntries(entries: readonly LibraryEntry[], grouping: LibraryGrouping): LibrarySection[] {
+export function groupEntries(entries: readonly LibraryEntry[], grouping: Exclude<LibraryGrouping, 'directory'>): LibrarySection[] {
   if (!entries.length) return [];
   if (grouping === 'none') return [{ key: 'all', group: null, difficulty: null, entries: [...entries] }];
 
@@ -284,4 +307,70 @@ export function groupEntries(entries: readonly LibraryEntry[], grouping: Library
       difficulty: null,
       entries: list,
     }));
+}
+
+/**
+ * Folder segments of an entry id: every part of the path except the file name.
+ * `/` and `\` both separate folders; a trailing separator means the whole id
+ * names a folder. Ids without a folder yield no segments (loose files).
+ */
+export function directoryParts(id: string): string[] {
+  const trimmed = id.trim();
+  if (!trimmed) return [];
+  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length) return [];
+  return /[\\/]$/.test(trimmed) ? parts : parts.slice(0, -1);
+}
+
+/**
+ * Folder keys (root-to-leaf folder paths) that must be open for the row of
+ * `id` to be visible, e.g. `['Zone1', 'Zone1/10-same-shape-no-touch']`.
+ */
+export function directoryAncestors(id: string): string[] {
+  const keys: string[] = [];
+  let path = '';
+  for (const part of directoryParts(id)) {
+    path = path ? `${path}/${part}` : part;
+    keys.push(path);
+  }
+  return keys;
+}
+
+function sortFolders(node: LibraryDirectoryNode): void {
+  node.folders.sort((a, b) => collator.compare(a.name, b.name));
+  for (const child of node.folders) sortFolders(child);
+}
+
+/**
+ * Build the nested directory tree from ids. Entries keep the order they are
+ * given in (so callers sort first); siblings folders are ordered naturally.
+ */
+export function buildDirectoryTree(entries: readonly LibraryEntry[]): LibraryDirectoryNode {
+  const root: LibraryDirectoryNode = { name: '', path: '', depth: 0, folders: [], entries: [] };
+  const byPath = new Map<string, LibraryDirectoryNode>([['', root]]);
+  for (const entry of entries) {
+    let parent = root;
+    let path = '';
+    for (const part of directoryParts(entry.id)) {
+      path = path ? `${path}/${part}` : part;
+      let node = byPath.get(path);
+      if (!node) {
+        node = { name: part, path, depth: parent.depth + 1, folders: [], entries: [] };
+        byPath.set(path, node);
+        parent.folders.push(node);
+      }
+      parent = node;
+    }
+    parent.entries.push(entry);
+  }
+  sortFolders(root);
+  return root;
+}
+
+/** Which row styles apply: the preview selection and/or the puzzle being played. */
+export function libraryRowFlags(index: number, selectedIndex: number | null, activeIndex: number | null): LibraryRowFlags {
+  return {
+    selected: selectedIndex !== null && index === selectedIndex,
+    active: activeIndex !== null && index === activeIndex,
+  };
 }
