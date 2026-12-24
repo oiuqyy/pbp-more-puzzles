@@ -27,6 +27,26 @@ const VERTEX_HIT_RADIUS = 0.3;
 /** Distance within which a right-button stroke removes a player-drawn wall, in cell units. */
 const WALL_ERASE_RADIUS = 0.15;
 
+/**
+ * Grid vertex under a board-canvas point (CSS pixels), or null. The whole
+ * 30%-cell-circle around a vertex starts a wall drag, including the part that
+ * falls in the frame padding outside the grid; only the pointer itself has to
+ * stay on the board canvas. Vertices with no non-fixed incident edge (outer
+ * corners, vertices boxed in by fixed walls) cannot start a wall.
+ */
+export function vertexAtPoint(g: Grid, fixed: ArrayLike<number>, cell: number, pad: number, px: number, py: number): [number, number] | null {
+  if (px < 0 || py < 0 || px > g.w * cell + 2 * pad || py > g.h * cell + 2 * pad) return null;
+  const x = (px - pad) / cell;
+  const y = (py - pad) / cell;
+  // `+ 0` normalises -0 (a point just before the first vertex) to 0.
+  const vx = Math.round(x) + 0;
+  const vy = Math.round(y) + 0;
+  if (vx < 0 || vx > g.w || vy < 0 || vy > g.h) return null;
+  if ((x - vx) ** 2 + (y - vy) ** 2 > VERTEX_HIT_RADIUS ** 2) return null;
+  if (!vertexEdges(g, vx, vy).some((e) => fixed[e] !== 1)) return null;
+  return [vx, vy];
+}
+
 function distSqToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
@@ -210,19 +230,12 @@ export class Board {
     return { cell: c };
   }
 
-  /** Grid vertex under the pointer, if it is within the small vertex square. */
+  /** Grid vertex under the pointer, within the 30%-cell-radius hit circle. */
   private vertexAt(px: number, py: number): [number, number] | null {
     const g = this.grid;
     const ps = this.ps;
     if (!g || !ps) return null;
-    const x = (px - this.pad) / this.cell;
-    const y = (py - this.pad) / this.cell;
-    if (x < 0 || y < 0 || x > g.w || y > g.h) return null;
-    const vx = Math.round(x);
-    const vy = Math.round(y);
-    if ((x - vx) ** 2 + (y - vy) ** 2 > VERTEX_HIT_RADIUS ** 2) return null;
-    if (!vertexEdges(g, vx, vy).some((e) => ps.fixed[e] !== 1)) return null;
-    return [vx, vy];
+    return vertexAtPoint(g, ps.fixed, this.cell, this.pad, px, py);
   }
 
   /** The wall edge between two orthogonally adjacent grid vertices, or -1. */
@@ -746,16 +759,9 @@ export class Board {
     // borders are a graphite sketch until the window is done, then they become lead too.
     const lead: [number, number, number, number][] = [];
     const leadW = 5 + 1.5 * lit;
-    // Corners touched by lead (fixed walls, even a bad one still drawn thick, and the
-    // frame) are collected first: a player-drawn wall needs a bigger gap there to clear
-    // the lead's own thickness, or the gap just reads as "swallowed" by the black line.
-    const leadCorners = new Set<string>();
-    const corner = (x: number, y: number) => leadCorners.add(`${Math.round(x)},${Math.round(y)}`);
     for (let e = 0; e < g.edges; e++) {
       if (ps.fixed[e] !== 1) continue;
       const seg = this.edgeSegment(e);
-      corner(seg[0], seg[1]);
-      corner(seg[2], seg[3]);
       if (!this.errorEdges.has(e)) lead.push(seg);
     }
     // outer frame: every side of an active cell facing a hole or the outside
@@ -771,17 +777,14 @@ export class Board {
       if (!act(x + 1, y)) sides.push([X0 + s, Y0, X0 + s, Y0 + s]);
       if (!act(x, y - 1)) sides.push([X0, Y0, X0 + s, Y0]);
       if (!act(x, y + 1)) sides.push([X0, Y0 + s, X0 + s, Y0 + s]);
-      for (const seg of sides) {
-        corner(seg[0], seg[1]);
-        corner(seg[2], seg[3]);
-        lead.push(seg);
-      }
+      for (const seg of sides) lead.push(seg);
     }
-    // baseGap: a small breathing room between two player-drawn strokes that share a
-    // corner. leadGap: enough to actually clear the lead's own half-width, so the gap
-    // isn't just painted back over once the lead is stroked (see strokeLead below).
-    const baseGap = 3 * (1 - lit);
-    const leadGap = (leadW / 2 + 3) * (1 - lit);
+    // Player-drawn walls run the full cell edge, vertex to vertex, with butt caps.
+    // Two or more of them meeting at a vertex get a square joint of their own width
+    // so corners close up; a lone wall ends exactly at the vertex.
+    const playerW = 3 + (leadW - 3) * lit;
+    const playerColor = lit > 0 ? mix(PLAYER_WALL, LEAD, lit) : PLAYER_WALL;
+    const joints = new Map<string, { x: number; y: number; n: number; w: number; bad: boolean; wrong: boolean }>();
     for (let e = 0; e < g.edges; e++) {
       const fixed = ps.fixed[e] === 1;
       if (!fixed && ps.edge[e] !== WALL) continue;
@@ -790,31 +793,44 @@ export class Board {
       const seg = this.edgeSegment(e);
       const wrong = this.hint?.kind === 'mistake' && this.hint.edge === e;
       const [x1, y1, x2, y2] = seg;
-      let [sx1, sy1, sx2, sy2] = seg;
+      const width = fixed ? 5 : wrong ? 7 : playerW;
+      ctx.strokeStyle = bad ? '#7f1d1d' : wrong ? '#dc2626' : fixed ? LEAD : playerColor;
+      ctx.lineWidth = width;
+      ctx.lineCap = fixed ? 'square' : 'butt';
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
       if (!fixed) {
-        const g1 = leadCorners.has(`${Math.round(x1)},${Math.round(y1)}`) ? leadGap : baseGap;
-        const g2 = leadCorners.has(`${Math.round(x2)},${Math.round(y2)}`) ? leadGap : baseGap;
-        if (x1 === x2) {
-          sy1 += g1;
-          sy2 -= g2;
-        } else {
-          sx1 += g1;
-          sx2 -= g2;
+        for (const [jx, jy] of [[x1, y1], [x2, y2]] as const) {
+          const key = `${Math.round(jx)},${Math.round(jy)}`;
+          const joint = joints.get(key);
+          if (joint) {
+            joint.n++;
+            joint.w = Math.max(joint.w, width);
+            joint.bad = joint.bad || bad;
+            joint.wrong = joint.wrong || wrong;
+          } else {
+            joints.set(key, { x: jx, y: jy, n: 1, w: width, bad, wrong });
+          }
         }
       }
-      ctx.strokeStyle = bad ? '#7f1d1d' : wrong ? '#dc2626' : lit > 0 ? mix(PLAYER_WALL, LEAD, lit) : PLAYER_WALL;
-      ctx.lineWidth = fixed ? 5 : wrong ? 7 : 3 + (leadW - 3) * lit;
-      ctx.lineCap = fixed || lit > 0.5 ? 'square' : 'round';
-      ctx.beginPath();
-      ctx.moveTo(sx1, sy1);
-      ctx.lineTo(sx2, sy2);
-      ctx.stroke();
       if (bad && this.hatch) {
         // a hatched band across the wall, like the original's error mark
         const t = Math.max(10, s * 0.28);
         ctx.fillStyle = this.hatch;
         if (x1 === x2) ctx.fillRect(x1 - t / 2, y1, t, y2 - y1);
         else ctx.fillRect(x1, y1 - t / 2, x2 - x1, t);
+      }
+    }
+    for (const joint of joints.values()) {
+      if (joint.n < 2) continue;
+      const half = joint.w / 2;
+      ctx.fillStyle = joint.bad ? '#7f1d1d' : joint.wrong ? '#dc2626' : playerColor;
+      ctx.fillRect(joint.x - half, joint.y - half, joint.w, joint.w);
+      if (joint.bad && this.hatch) {
+        ctx.fillStyle = this.hatch;
+        ctx.fillRect(joint.x - half, joint.y - half, joint.w, joint.w);
       }
     }
     this.strokeLead(lead, leadW);
