@@ -9,10 +9,14 @@ import type { WorkerIn, WorkerOut } from './worker.ts';
 import { M, applyStatic, lang, nextLang, setLang } from './i18n.ts';
 import {
   LibraryError,
+  buildDirectoryTree,
+  directoryAncestors,
   groupEntries,
+  libraryRowFlags,
   parseLibrary,
   sortEntries,
   validRating,
+  type LibraryDirectoryNode,
   type LibraryDocument,
   type LibraryDirection,
   type LibraryEntry,
@@ -256,6 +260,9 @@ function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: 
     /* ignore */
   }
   current = { puzzle: p, solution, engine: createEngine(p), ps, key };
+  // Any puzzle load leaves the library: only a library row's play button marks
+  // an entry active again right after this call.
+  libraryActiveIndex = null;
   board.eraser = false;
   setDifficultyBackground(level);
   board.setPuzzle(p, ps);
@@ -504,6 +511,10 @@ function loadPuzzleRecord(record: Record<string, unknown>): void {
 let library: LibraryDocument | null = null;
 /** Source index (`entry.index`) of the row shown in the detail panel. */
 let librarySelection: number | null = null;
+/** Source index (`entry.index`) of the library entry loaded by its ▶ button, if any. */
+let libraryActiveIndex: number | null = null;
+/** Folder keys of the directory view the user collapsed (everything else is open). */
+const libraryCollapsed = new Set<string>();
 let librarySort: LibrarySort = 'number';
 let libraryDir: LibraryDirection = 'asc';
 let libraryGrouping: LibraryGrouping = 'group';
@@ -512,6 +523,7 @@ const librarySortEl = $<HTMLSelectElement>('library-sort');
 const libraryGroupEl = $<HTMLSelectElement>('library-group');
 const libraryDirBtn = $<HTMLButtonElement>('library-dir');
 const libraryList = $('library-list');
+const nextPuzzleBtn = $<HTMLButtonElement>('next-puzzle');
 
 function errorText(e: unknown): string {
   if (e instanceof LibraryError) {
@@ -659,84 +671,175 @@ function syncLibraryControls(): void {
   libraryDirBtn.setAttribute('aria-label', text);
 }
 
+/** "Next puzzle" is always visible; it only works once a library is in memory. */
+function syncNextButton(): void {
+  const hasLibrary = library !== null;
+  nextPuzzleBtn.disabled = !hasLibrary;
+  const hint = hasLibrary ? M.nextPuzzleTitle : M.nextPuzzleDisabled;
+  nextPuzzleBtn.title = hint;
+  nextPuzzleBtn.setAttribute('aria-label', `${M.nextPuzzle}: ${hint}`);
+}
+
+/** Open every folder on the active entry's path so its green row is not hidden. */
+function expandActiveLibraryAncestors(): void {
+  if (!library || libraryActiveIndex === null) return;
+  const active = library.entries.find((entry) => entry.index === libraryActiveIndex);
+  if (!active) return;
+  for (const key of directoryAncestors(active.id)) libraryCollapsed.delete(key);
+}
+
+function createLibraryRow(entry: LibraryEntry, depth: number): HTMLElement {
+  const flags = libraryRowFlags(entry.index, librarySelection, libraryActiveIndex);
+  const row = document.createElement('div');
+  row.className = 'library-row';
+  if (flags.selected) row.classList.add('selected');
+  if (flags.active) row.classList.add('active');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(flags.selected));
+  if (flags.active) row.setAttribute('aria-current', 'true');
+  row.tabIndex = 0;
+  row.dataset.index = String(entry.index);
+  if (depth > 0) row.style.setProperty('--depth', String(depth));
+  row.addEventListener('click', () => selectLibraryEntry(entry.index));
+  row.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      selectLibraryEntry(entry.index);
+    }
+  });
+
+  const main = document.createElement('span');
+  main.className = 'library-row-main';
+  const title = document.createElement('span');
+  title.className = 'library-row-title';
+  title.textContent = entry.title;
+  const sub = document.createElement('span');
+  sub.className = 'library-row-sub';
+  sub.textContent = [entry.number ? `#${entry.number}` : '', entry.group, ratingText(entry.difficulty)].filter(Boolean).join(' · ');
+  main.append(title, sub);
+
+  const play = document.createElement('button');
+  play.type = 'button';
+  play.className = 'library-play';
+  play.textContent = '▶';
+  play.title = M.playTitle;
+  play.setAttribute('aria-label', `${M.play}: ${entry.title}`);
+  play.addEventListener('click', (e) => {
+    e.stopPropagation();
+    try {
+      loadPuzzleRecord(entry.record);
+      // loadPuzzle clears the active entry; this load came from a library row.
+      libraryActiveIndex = entry.index;
+      libraryDialog.close();
+    } catch (err) {
+      warn(M.importError(errorText(err)), M.importErrorTitle);
+    }
+  });
+  play.addEventListener('keydown', (e) => e.stopPropagation());
+
+  row.append(main, play);
+  return row;
+}
+
+/** Render the nested folder tree: folders (expandable) first, then loose files. */
+function renderDirectory(root: LibraryDirectoryNode): void {
+  let folderSeq = 0;
+  const appendLevel = (node: LibraryDirectoryNode, container: HTMLElement): void => {
+    for (const folder of node.folders) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'library-folder';
+      const head = document.createElement('button');
+      head.type = 'button';
+      head.className = 'library-folder-head';
+      head.style.setProperty('--depth', String(folder.depth - 1));
+      const chevron = document.createElement('span');
+      chevron.className = 'library-folder-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      const name = document.createElement('span');
+      name.className = 'library-folder-name';
+      name.textContent = folder.name;
+      head.append(chevron, name);
+      const children = document.createElement('div');
+      children.className = 'library-folder-children';
+      children.id = `library-folder-${++folderSeq}`;
+      children.setAttribute('role', 'group');
+      head.setAttribute('aria-controls', children.id);
+      const syncFolder = (): void => {
+        const open = !libraryCollapsed.has(folder.path);
+        head.setAttribute('aria-expanded', String(open));
+        chevron.textContent = open ? '▾' : '▸';
+        children.hidden = !open;
+        wrapper.classList.toggle('collapsed', !open);
+      };
+      syncFolder();
+      head.addEventListener('click', () => {
+        if (libraryCollapsed.has(folder.path)) libraryCollapsed.delete(folder.path);
+        else libraryCollapsed.add(folder.path);
+        syncFolder();
+      });
+      wrapper.append(head, children);
+      container.append(wrapper);
+      appendLevel(folder, children);
+    }
+    for (const entry of node.entries) container.append(createLibraryRow(entry, node.depth));
+  };
+  appendLevel(root, libraryList);
+}
+
 function renderLibrary(): void {
   if (!library) return;
   $('library-title').textContent = library.name || M.libraryTitle;
   libraryList.replaceChildren();
-  const sections = groupEntries(sortEntries(library.entries, librarySort, libraryDir), libraryGrouping);
-  for (const section of sections) {
-    const box = document.createElement('div');
-    box.className = 'library-section';
-    box.setAttribute('role', 'group');
-    if (libraryGrouping !== 'none') {
-      const heading = document.createElement('div');
-      heading.className = 'library-group-head';
-      if (libraryGrouping === 'difficulty') {
-        heading.textContent = section.difficulty === null ? M.unrated : M.difficultyGroup(formatNumber(section.difficulty));
-      } else {
-        heading.textContent = section.group || M.groupUngrouped;
+  const sorted = sortEntries(library.entries, librarySort, libraryDir);
+  if (libraryGrouping === 'directory') {
+    renderDirectory(buildDirectoryTree(sorted));
+  } else {
+    for (const section of groupEntries(sorted, libraryGrouping)) {
+      const box = document.createElement('div');
+      box.className = 'library-section';
+      box.setAttribute('role', 'group');
+      if (libraryGrouping !== 'none') {
+        const heading = document.createElement('div');
+        heading.className = 'library-group-head';
+        if (libraryGrouping === 'difficulty') {
+          heading.textContent = section.difficulty === null ? M.unrated : M.difficultyGroup(formatNumber(section.difficulty));
+        } else {
+          heading.textContent = section.group || M.groupUngrouped;
+        }
+        heading.id = `library-heading-${section.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+        box.setAttribute('aria-labelledby', heading.id);
+        box.append(heading);
       }
-      heading.id = `library-heading-${section.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
-      box.setAttribute('aria-labelledby', heading.id);
-      box.append(heading);
+      for (const entry of section.entries) box.append(createLibraryRow(entry, 0));
+      libraryList.append(box);
     }
-    for (const entry of section.entries) {
-      const row = document.createElement('div');
-      row.className = 'library-row';
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(entry.index === librarySelection));
-      row.tabIndex = 0;
-      row.dataset.index = String(entry.index);
-      if (entry.index === librarySelection) row.classList.add('selected');
-      row.addEventListener('click', () => selectLibraryEntry(entry.index));
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          selectLibraryEntry(entry.index);
-        }
-      });
-
-      const main = document.createElement('span');
-      main.className = 'library-row-main';
-      const title = document.createElement('span');
-      title.className = 'library-row-title';
-      title.textContent = entry.title;
-      const sub = document.createElement('span');
-      sub.className = 'library-row-sub';
-      sub.textContent = [entry.number ? `#${entry.number}` : '', entry.group, ratingText(entry.difficulty)].filter(Boolean).join(' · ');
-      main.append(title, sub);
-
-      const play = document.createElement('button');
-      play.type = 'button';
-      play.className = 'library-play';
-      play.textContent = '▶';
-      play.title = M.playTitle;
-      play.setAttribute('aria-label', `${M.play}: ${entry.title}`);
-      play.addEventListener('click', (e) => {
-        e.stopPropagation();
-        try {
-          loadPuzzleRecord(entry.record);
-          libraryDialog.close();
-        } catch (err) {
-          warn(M.importError(errorText(err)), M.importErrorTitle);
-        }
-      });
-      play.addEventListener('keydown', (e) => e.stopPropagation());
-
-      row.append(main, play);
-      box.append(row);
-    }
-    libraryList.append(box);
   }
   renderLibraryDetail();
 }
 
-function openLibrary(lib: LibraryDocument): void {
-  library = lib;
-  librarySelection = lib.entries[0]?.index ?? null;
+/**
+ * Show the browser. `replace` is for a freshly imported file (new library, no
+ * active row, folders expanded); otherwise the library in memory is reopened
+ * as it was, keeping the selection, the active row and collapsed folders.
+ */
+function openLibrary(lib: LibraryDocument, replace: boolean): void {
+  if (replace) {
+    library = lib;
+    libraryActiveIndex = null;
+    librarySelection = lib.entries[0]?.index ?? null;
+    libraryCollapsed.clear();
+  } else {
+    if (!library) return;
+    if (librarySelection === null || !library.entries.some((entry) => entry.index === librarySelection)) {
+      librarySelection = lib.entries[0]?.index ?? null;
+    }
+  }
+  if (libraryGrouping === 'directory') expandActiveLibraryAncestors();
+  syncNextButton();
   syncLibraryControls();
   renderLibrary();
   if (!libraryDialog.open) libraryDialog.showModal();
+  if (!replace) libraryList.querySelector('.library-row.active')?.scrollIntoView({ block: 'nearest' });
 }
 
 /** "Import puzzle": one record loads at once; arrays/wrappers open the library browser. */
@@ -745,11 +848,11 @@ function importPuzzleJson(raw: unknown): void {
     if (!raw.length) throw new LibraryError('empty');
     const lib = parseLibrary(raw);
     if (lib.entries.length === 1) loadPuzzleRecord(lib.entries[0].record);
-    else openLibrary(lib);
+    else openLibrary(lib, true);
     return;
   }
   if (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).puzzles)) {
-    openLibrary(parseLibrary(raw));
+    openLibrary(parseLibrary(raw), true);
     return;
   }
   const lib = parseLibrary(raw);
@@ -775,7 +878,7 @@ $('import-library-file').addEventListener('change', async () => {
   input.value = '';
   if (!file) return;
   try {
-    openLibrary(parseLibrary(JSON.parse(await file.text())));
+    openLibrary(parseLibrary(JSON.parse(await file.text())), true);
   } catch (e) {
     warn(M.libraryImportError(errorText(e)), M.libraryErrorTitle);
   }
@@ -786,12 +889,19 @@ librarySortEl.addEventListener('change', () => {
 });
 libraryGroupEl.addEventListener('change', () => {
   libraryGrouping = libraryGroupEl.value as LibraryGrouping;
+  // Switching to the folder tree should not hide the puzzle being played.
+  if (libraryGrouping === 'directory') expandActiveLibraryAncestors();
   renderLibrary();
 });
 libraryDirBtn.addEventListener('click', () => {
   libraryDir = libraryDir === 'asc' ? 'desc' : 'asc';
   syncLibraryControls();
   renderLibrary();
+});
+// "Next puzzle": reopen the library already in memory instead of asking for a file.
+nextPuzzleBtn.addEventListener('click', () => {
+  if (!library) return;
+  openLibrary(library, false);
 });
 $('library-cancel').addEventListener('click', () => libraryDialog.close());
 $('library-close').addEventListener('click', () => libraryDialog.close());
@@ -970,3 +1080,4 @@ if (fromHash && last && last.hash === location.hash) {
   startGenerate(intro);
 }
 updateButtons();
+syncNextButton();

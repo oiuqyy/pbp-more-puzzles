@@ -603,6 +603,19 @@ button:disabled {
   cursor: default;
 }
 
+button:disabled:hover {
+  border-color: var(--line);
+}
+
+#generate:disabled:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.toolbar button:disabled {
+  opacity: 0.45;
+}
+
 #generate {
   background: var(--accent);
   border-color: var(--accent);
@@ -841,7 +854,7 @@ a {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 6px 6px 8px;
+  padding: 6px 6px 6px calc(8px + var(--depth, 0) * 16px);
   border-radius: 4px;
   cursor: pointer;
 }
@@ -853,6 +866,75 @@ a {
 .library-row.selected {
   background: #f0e2c4;
   box-shadow: inset 0 0 0 1px #d6bd86;
+}
+
+/* The puzzle being played stays green, whether or not it is also the preview selection. */
+.library-row.active {
+  background: #d8efdc;
+  box-shadow: inset 0 0 0 1px #6cab80;
+}
+
+.library-row.active:hover {
+  background: #cde9d3;
+}
+
+.library-row.active .library-row-sub {
+  color: #55634f;
+}
+
+.library-row.active.selected {
+  background: #d8efdc;
+  box-shadow: inset 0 0 0 1px #6cab80, inset 0 0 0 3px #d9c189;
+}
+
+.library-folder {
+  margin: 1px 0;
+}
+
+button.library-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 6px 5px calc(8px + var(--depth, 0) * 16px);
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+button.library-folder-head:hover {
+  background: #f5efe5;
+  border-color: transparent;
+}
+
+.library-folder-chevron {
+  flex: none;
+  width: 0.9em;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  text-align: center;
+}
+
+.library-folder-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.library-folder-children {
+  display: block;
+}
+
+.library-folder-children[hidden] {
+  display: none;
+}
+
+.library-folder.collapsed > button.library-folder-head {
+  color: var(--muted);
 }
 
 .library-row-main {

@@ -1,6 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LibraryError, groupEntries, parseLibrary, sortEntries, validRating } from '../src/web/library.ts';
+import {
+  LibraryError,
+  buildDirectoryTree,
+  directoryAncestors,
+  directoryParts,
+  groupEntries,
+  libraryRowFlags,
+  parseLibrary,
+  sortEntries,
+  validRating,
+} from '../src/web/library.ts';
 
 const puzzle = { width: 2, height: 1, clues: [] };
 
@@ -157,4 +167,70 @@ test('real Default.json entries normalise as expected', () => {
   assert.equal(variant.numberValue, 1152);
   const trailing = parseLibrary([{ id: 'extra/puzzle-42', puzzle, solution: [0, 1] }]).entries[0];
   assert.equal(trailing.number, '42');
+});
+
+test('directory parts and ancestors come from the id path', () => {
+  assert.deepEqual(directoryParts('Zone1/10-same-shape-no-touch/1065'), ['Zone1', '10-same-shape-no-touch']);
+  assert.deepEqual(directoryParts('Zone1\\10-same-shape-no-touch\\1065'), ['Zone1', '10-same-shape-no-touch']);
+  assert.deepEqual(directoryParts('Zone1/10-same/'), ['Zone1', '10-same']);
+  assert.deepEqual(directoryParts('loose-file'), []);
+  assert.deepEqual(directoryParts(''), []);
+  assert.deepEqual(directoryParts('   '), []);
+  assert.deepEqual(directoryAncestors('Zone1/10-same/1065'), ['Zone1', 'Zone1/10-same']);
+  assert.deepEqual(directoryAncestors('loose-file'), []);
+});
+
+test('directory tree nests folders from ids, naturally ordered and independent from group', () => {
+  const lib = parseLibrary([
+    { id: 'Zone1/10-same/1065', title: 'Zed', number: 5, group: 'G1', puzzle, solution: [0, 1] },
+    { id: 'Zone1/10-same/1066', title: 'Abe', number: 6, group: 'G1', puzzle, solution: [0, 1] },
+    { id: 'Zone1/1-single/0008', title: 'Bee', number: 8, group: 'FAKE', puzzle, solution: [0, 1] },
+    { id: 'Zone1/rootfile', title: 'Root file', number: 9, group: 'G2', puzzle, solution: [0, 1] },
+    { id: 'Zone10/x/1', title: 'Ten', number: 1, group: 'G2', puzzle, solution: [0, 1] },
+    { id: 'Zone2/y/2', title: 'Two', number: 2, group: '', puzzle, solution: [0, 1] },
+    { id: 'loose', title: 'Loose', number: 0, group: 'G1', puzzle, solution: [0, 1] },
+  ]);
+  const sorted = sortEntries(lib.entries, 'number', 'asc');
+  const before = lib.entries.map((e) => e.title);
+  const root = buildDirectoryTree(sorted);
+
+  assert.equal(root.path, '');
+  assert.equal(root.depth, 0);
+  // Folders sort naturally (2 before 10) and come before loose root files.
+  assert.deepEqual(root.folders.map((f) => f.name), ['Zone1', 'Zone2', 'Zone10']);
+  assert.deepEqual(root.entries.map((e) => e.title), ['Loose']);
+  assert.equal(root.entries[0].group, 'G1', 'loose root files still are the same entries');
+
+  const zone1 = root.folders[0];
+  assert.equal(zone1.path, 'Zone1');
+  assert.equal(zone1.depth, 1);
+  assert.deepEqual(
+    zone1.folders.map((f) => [f.name, f.depth, f.path]),
+    [
+      ['1-single', 2, 'Zone1/1-single'],
+      ['10-same', 2, 'Zone1/10-same'],
+    ],
+  );
+  // Sorting applies inside folders: number asc puts Zed (5) before Abe (6).
+  assert.deepEqual(zone1.folders[1].entries.map((e) => e.title), ['Zed', 'Abe']);
+  assert.deepEqual(sortEntries(zone1.folders[1].entries, 'title', 'asc').map((e) => e.title), ['Abe', 'Zed']);
+  // The folder is the id path; the explicit `group` ("FAKE") does not shape the tree.
+  assert.equal(zone1.folders[0].entries[0].group, 'FAKE');
+  assert.deepEqual(zone1.entries.map((e) => e.title), ['Root file']);
+  assert.deepEqual(root.folders[2].folders[0].entries.map((e) => e.title), ['Ten']);
+  assert.deepEqual(buildDirectoryTree(sorted), root);
+  assert.deepEqual(lib.entries.map((e) => e.title), before, 'building the tree does not reorder the library');
+
+  // Category grouping is untouched: it still uses the explicit group / dirname fallback.
+  const byGroup = groupEntries(sortEntries(lib.entries, 'number', 'asc'), 'group');
+  assert.deepEqual(byGroup.map((s) => s.group), ['FAKE', 'G1', 'G2', 'Zone2/y']);
+});
+
+test('row flags keep the active row separate from the preview selection', () => {
+  assert.deepEqual(libraryRowFlags(2, 2, 2), { selected: true, active: true });
+  assert.deepEqual(libraryRowFlags(2, 2, 5), { selected: true, active: false });
+  assert.deepEqual(libraryRowFlags(5, 2, 5), { selected: false, active: true });
+  assert.deepEqual(libraryRowFlags(1, null, null), { selected: false, active: false });
+  assert.deepEqual(libraryRowFlags(0, 3, null), { selected: false, active: false });
+  assert.deepEqual(libraryRowFlags(0, null, 0), { selected: false, active: true });
 });
