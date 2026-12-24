@@ -22,8 +22,8 @@ const LONG_PRESS_MS = 450;
 const MOVE_SLOP = 8;
 /** a second tap on a just-cleared painted cell within this time walls its region instead */
 const DOUBLE_TAP_MS = 320;
-/** Half-side of the square around a grid vertex that starts a wall drag, in cell units. */
-const VERTEX_HIT_RADIUS = 0.125;
+/** Radius of the circle around a grid vertex that starts a wall drag, in cell units. */
+const VERTEX_HIT_RADIUS = 0.3;
 
 export interface BoardCallbacks {
   /** called after any change to the player's marks */
@@ -36,15 +36,15 @@ type Hit = { cell: number };
 
 /**
  * Canvas board with touch-first gestures. Nothing changes on pointer-down;
- * the gesture is decided by what happens next. A left press within the small
- * square around a grid vertex starts a wall gesture instead of painting.
+ * the gesture is decided by what happens next. A left press within the 30%
+ * radius circle around a grid vertex starts a wall gesture instead of painting.
  *   tap empty cell          start a new paint region (auto colour)
  *   tap painted cell        erase that cell
  *   double-tap painted cell walls the whole region (the first tap's erase is taken back)
  *   left-drag (from anywhere) paint: extend the region of the start cell (never across a wall);
  *                           reaching another painted region merges that whole region into it
  *   right button            erase every cell the pointer touches (tap or drag)
- *   drag between vertices   starting within 12.5% of a cell of a grid vertex, drag through
+ *   drag between vertices   starting within a 30%-cell-radius circle of a grid vertex, drag through
  *                           adjacent vertices to toggle the walls along the way
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
  *   eraser mode             tap/drag removes paint (walls are removed by tapping them)
@@ -186,7 +186,7 @@ export class Board {
     if (x < 0 || y < 0 || x > g.w || y > g.h) return null;
     const vx = Math.round(x);
     const vy = Math.round(y);
-    if (Math.abs(x - vx) > VERTEX_HIT_RADIUS || Math.abs(y - vy) > VERTEX_HIT_RADIUS) return null;
+    if ((x - vx) ** 2 + (y - vy) ** 2 > VERTEX_HIT_RADIUS ** 2) return null;
     if (!vertexEdges(g, vx, vy).some((e) => ps.fixed[e] !== 1)) return null;
     return [vx, vy];
   }
