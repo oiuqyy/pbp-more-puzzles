@@ -1,4 +1,4 @@
-import { edgeBetween, type Grid } from '../engine/grid.ts';
+import { edgeBetween, vertexEdges, type Grid } from '../engine/grid.ts';
 import { parseKey, type ShapeKey } from '../engine/shape.ts';
 import type { CompassClue, Puzzle } from '../engine/types.ts';
 import type { Hint, Mistake } from './analysis.ts';
@@ -22,8 +22,8 @@ const LONG_PRESS_MS = 450;
 const MOVE_SLOP = 8;
 /** a second tap on a just-cleared painted cell within this time walls its region instead */
 const DOUBLE_TAP_MS = 320;
-/** Border band width, as a fraction of the cell size on each side of an edge (was 0.2; halved). */
-const BAND_MARGIN = 0.1;
+/** Half-side of the square around a grid vertex that starts a wall drag, in cell units. */
+const VERTEX_HIT_RADIUS = 0.075;
 
 export interface BoardCallbacks {
   /** called after any change to the player's marks */
@@ -32,19 +32,20 @@ export interface BoardCallbacks {
   onArea(info: { cell: number; count: number } | null): void;
 }
 
-type Hit = { cell: number; zone: 'inner' | 'band'; edge: number };
+type Hit = { cell: number };
 
 /**
  * Canvas board with touch-first gestures. Nothing changes on pointer-down;
- * the gesture is decided by what happens next, so a drag that starts near a
- * border never leaves a stray wall behind:
+ * the gesture is decided by what happens next. A left press within the small
+ * square around a grid vertex starts a wall gesture instead of painting.
  *   tap empty cell          start a new paint region (auto colour)
  *   tap painted cell        erase that cell
  *   double-tap painted cell walls the whole region (the first tap's erase is taken back)
  *   left-drag (from anywhere) paint: extend the region of the start cell (never across a wall);
  *                           reaching another painted region merges that whole region into it
  *   right button            erase every cell the pointer touches (tap or drag)
- *   tap on a border         toggle a wall, applied on release (no dragging along borders)
+ *   drag between vertices   starting within 7.5% of a cell of a grid vertex, drag to an
+ *                           adjacent vertex to toggle the wall between them
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
  *   eraser mode             tap/drag removes paint (walls are removed by tapping them)
  */
@@ -92,9 +93,12 @@ export class Board {
   private downHit: Hit | null = null;
   private moved = false;
   private changed = false;
-  private gesture: 'none' | 'paint' | 'consumed' = 'none';
+  private gesture: 'none' | 'paint' | 'consumed' | 'wall' = 'none';
   /** left button paints, right button erases */
   private button: 'paint' | 'erase' = 'paint';
+  /** start vertex of the current wall-drag gesture, in grid-vertex coordinates */
+  private wallStart: [number, number] | null = null;
+  private wallDone = false;
   private brush = 0;
   private longTimer: number | null = null;
   private areaCells: number[] | null = null;
@@ -170,17 +174,41 @@ export class Board {
     const cy = Math.floor(y);
     const c = cy * g.w + cx;
     if (!g.active[c]) return null;
-    const fx = x - cx;
-    const fy = y - cy;
-    const dx = Math.abs(fx - 0.5);
-    const dy = Math.abs(fy - 0.5);
-    if (Math.max(dx, dy) < 0.5 - BAND_MARGIN) return { cell: c, zone: 'inner', edge: -1 };
-    let other: number;
-    if (dx > dy) other = fx < 0.5 ? (cx > 0 ? c - 1 : -1) : cx < g.w - 1 ? c + 1 : -1;
-    else other = fy < 0.5 ? (cy > 0 ? c - g.w : -1) : cy < g.h - 1 ? c + g.w : -1;
-    const edge = other >= 0 ? edgeBetween(g, c, other) : -1;
-    if (edge < 0) return { cell: c, zone: 'inner', edge: -1 };
-    return { cell: c, zone: 'band', edge };
+    return { cell: c };
+  }
+
+  /** Grid vertex under the pointer, if it is within the small vertex square. */
+  private vertexAt(px: number, py: number): [number, number] | null {
+    const g = this.grid;
+    const ps = this.ps;
+    if (!g || !ps) return null;
+    const x = (px - this.pad) / this.cell;
+    const y = (py - this.pad) / this.cell;
+    if (x < 0 || y < 0 || x > g.w || y > g.h) return null;
+    const vx = Math.round(x);
+    const vy = Math.round(y);
+    if (Math.abs(x - vx) > VERTEX_HIT_RADIUS || Math.abs(y - vy) > VERTEX_HIT_RADIUS) return null;
+    if (!vertexEdges(g, vx, vy).some((e) => ps.fixed[e] !== 1)) return null;
+    return [vx, vy];
+  }
+
+  /** The wall edge between two orthogonally adjacent grid vertices, or -1. */
+  private edgeFromVertices(a: [number, number], b: [number, number]): number {
+    const g = this.grid;
+    if (!g) return -1;
+    if (a[0] === b[0] && Math.abs(a[1] - b[1]) === 1) {
+      const x = a[0];
+      const y = Math.min(a[1], b[1]);
+      if (x <= 0 || x >= g.w) return -1;
+      return edgeBetween(g, y * g.w + (x - 1), y * g.w + x);
+    }
+    if (a[1] === b[1] && Math.abs(a[0] - b[0]) === 1) {
+      const x = Math.min(a[0], b[0]);
+      const y = a[1];
+      if (y <= 0 || y >= g.h) return -1;
+      return edgeBetween(g, (y - 1) * g.w + x, y * g.w + x);
+    }
+    return -1;
   }
 
   private pos(e: PointerEvent): [number, number] {
@@ -194,8 +222,9 @@ export class Board {
     if (!this.ps || this.reveal || this.pointerId !== -1) return;
     if (e.button !== 0 && e.button !== 2) return;
     const p = this.pos(e);
-    const hit = this.hit(...p);
-    if (!hit) return;
+    const vertex = e.button === 0 ? this.vertexAt(...p) : null;
+    const hit = vertex ? null : this.hit(...p);
+    if (!vertex && !hit) return;
     e.preventDefault();
     this.pointerId = e.pointerId;
     this.stage.setPointerCapture(e.pointerId);
@@ -206,29 +235,58 @@ export class Board {
     this.changed = false;
     this.gesture = 'none';
     this.hint = null;
+    this.wallStart = null;
+    this.wallDone = false;
     const ps = this.ps;
     this.button = e.button === 2 ? 'erase' : 'paint';
     if (this.button === 'erase') {
       // The right button is a direct eraser: touching a painted cell clears it.
       this.lastErase = null;
-      if (ps.paint[hit.cell]) this.change(() => ps.erasePaint(hit.cell));
+      if (ps.paint[hit!.cell]) this.change(() => ps.erasePaint(hit!.cell));
       return;
     }
+    if (vertex) {
+      // Left press on a vertex: draw the wall between this vertex and a neighbour.
+      this.gesture = 'wall';
+      this.wallStart = vertex;
+      this.lastErase = null;
+      return;
+    }
+    const hitCell = hit!.cell;
     // Nothing is changed yet: a wall waits for release, paint waits for a tap or a move.
-    this.brush = this.eraser ? 0 : ps.paint[hit.cell];
-    if (hit.zone === 'band' || this.eraser) return;
+    this.brush = this.eraser ? 0 : ps.paint[hitCell];
+    if (this.eraser) return;
     this.startLongPress(() => {
-      const { count, cells } = ps.areaOf(hit.cell);
+      const { count, cells } = ps.areaOf(hitCell);
       this.areaCells = cells;
-      this.cb.onArea({ cell: hit.cell, count });
+      this.cb.onArea({ cell: hitCell, count });
       this.gesture = 'consumed';
       this.draw();
     });
   }
 
+  /** Toggle the wall from the wall gesture's start vertex to an adjacent vertex. */
+  private toggleWallTo(v: [number, number]): void {
+    const ps = this.ps;
+    const start = this.wallStart;
+    if (!ps || !start || this.wallDone) return;
+    if (Math.abs(v[0] - start[0]) + Math.abs(v[1] - start[1]) !== 1) return;
+    const e = this.edgeFromVertices(start, v);
+    if (e < 0 || ps.fixed[e]) return;
+    this.wallDone = true;
+    this.change(() => ps.toggleWall(e));
+  }
+
   private onMove(e: PointerEvent): void {
     if (!this.ps || e.pointerId !== this.pointerId) return;
     const p = this.pos(e);
+    if (this.gesture === 'wall') {
+      if (!this.wallDone) {
+        const v = this.vertexAt(...p);
+        if (v) this.toggleWallTo(v);
+      }
+      return;
+    }
     if (this.button === 'erase') {
       const hit = this.hit(...p);
       if (hit && this.ps.paint[hit.cell]) this.change(() => this.ps!.erasePaint(hit.cell));
@@ -277,6 +335,18 @@ export class Board {
       this.cb.onArea(null);
       this.draw();
     }
+    if (this.gesture === 'wall') {
+      if (!this.wallDone) {
+        const v = this.vertexAt(...this.pos(e));
+        if (v) this.toggleWallTo(v);
+      }
+      this.wallStart = null;
+      this.wallDone = false;
+      this.haptics.end(this.changed);
+      if (this.changed) this.cb.onChange();
+      this.draw();
+      return;
+    }
     const ps = this.ps;
     const hit = this.downHit;
     if (!ps || !hit) return;
@@ -288,7 +358,7 @@ export class Board {
     }
     const tap = !this.moved && this.gesture === 'none';
     const now = performance.now();
-    const doubleTap = tap && hit.zone === 'inner' && this.lastErase !== null && this.lastErase.cell === hit.cell && now - this.lastErase.at < DOUBLE_TAP_MS;
+    const doubleTap = tap && this.lastErase !== null && this.lastErase.cell === hit.cell && now - this.lastErase.at < DOUBLE_TAP_MS;
     this.lastErase = null;
     if (doubleTap) {
       // Second tap on the cell the first tap cleared: take the erase back and
@@ -297,9 +367,6 @@ export class Board {
       const id = ps.paint[hit.cell];
       if (id) this.change(() => ps.wallAround(id));
       else this.changed = true;
-    } else if (tap && hit.zone === 'band') {
-      // walls toggle on release only, so a drag that began near a border paints instead
-      if (!ps.fixed[hit.edge]) this.change(() => ps.toggleWall(hit.edge));
     } else if (tap && ps.paint[hit.cell]) {
       // a plain tap on a painted cell erases it (in eraser mode too)
       this.change(() => ps.erasePaint(hit.cell));
