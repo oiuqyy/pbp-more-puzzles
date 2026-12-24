@@ -7,6 +7,18 @@ import { Board, shapeIcon, solutionView } from './board.ts';
 import { PlayerState, WALL } from './model.ts';
 import type { WorkerIn, WorkerOut } from './worker.ts';
 import { M, applyStatic, lang, nextLang, setLang } from './i18n.ts';
+import {
+  LibraryError,
+  groupEntries,
+  parseLibrary,
+  sortEntries,
+  validRating,
+  type LibraryDocument,
+  type LibraryDirection,
+  type LibraryEntry,
+  type LibraryGrouping,
+  type LibrarySort,
+} from './library.ts';
 
 applyStatic();
 
@@ -171,7 +183,7 @@ interface LastPuzzle {
   puzzle: Puzzle;
   solution: number[];
   stars: number;
-  difficulty: number;
+  difficulty?: number;
   hash: string;
 }
 
@@ -210,7 +222,7 @@ function saveMarks(): void {
 
 // -- puzzle screen ----------------------------------------------------------------
 
-function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: number): void {
+function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: number | undefined): void {
   const ps = new PlayerState(p);
   const key = puzzleKey(p);
   try {
@@ -226,9 +238,10 @@ function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: 
   resetHint();
   revealBtn.textContent = M.reveal;
   info.hidden = false;
-  starsEl.textContent = '★'.repeat(stars) + '☆'.repeat(7 - stars);
-  starsEl.title = M.difficultyLabel(String(stars), String(difficulty));
-  $('goal-stars').textContent = M.difficultyLabel('★'.repeat(stars) + '☆'.repeat(7 - stars), String(difficulty));
+  const starText = '★'.repeat(stars) + '☆'.repeat(7 - stars);
+  starsEl.textContent = starText;
+  starsEl.title = difficulty === undefined ? M.unrated : M.difficultyLabel(String(stars), String(difficulty));
+  $('goal-stars').textContent = difficulty === undefined ? M.unrated : M.difficultyLabel(starText, String(difficulty));
   rulesInfo.replaceChildren();
   const add = (name: string, text: string, extra?: HTMLElement[]) => {
     const div = document.createElement('div');
@@ -303,7 +316,7 @@ function buildGoalBar(p: Puzzle, stars: number): void {
     goalBar.append(b);
     return b;
   };
-  chip('★'.repeat(stars) + '☆'.repeat(7 - stars), [], 'stars');
+  chip(stars ? '★'.repeat(stars) + '☆'.repeat(7 - stars) : M.unrated, [], 'stars');
   // one chip per rule kind, in a fixed order (area first, then shapes, then relations)
   const specs = new Map<string, () => void>();
   for (const c of p.clues) {
@@ -437,32 +450,18 @@ function generateFromForm(): void {
   startGenerate(o, true);
 }
 
-interface ImportedPuzzle {
-  puzzle?: Puzzle;
-  solution?: number[];
-  labels?: number[];
-  stars?: number;
-  difficulty?: number;
-  id?: string;
-  title?: string;
-}
-
-let importedBank: ImportedPuzzle[] = [];
-
-/** Load one of the converted original-game puzzles (or any puzzle in this shape). */
-function loadPuzzleRecord(item: ImportedPuzzle | Puzzle): void {
-  if (!item || typeof item !== 'object') throw new Error('empty JSON');
-  const record = item as ImportedPuzzle;
-  const p = ('puzzle' in item ? record.puzzle : item) as Puzzle | undefined;
+/** Load one imported puzzle record through the same path as generated windows. */
+function loadPuzzleRecord(record: Record<string, unknown>): void {
+  const p = record.puzzle as Puzzle | undefined;
   const sol = record.solution ?? record.labels;
   if (!p || !Number.isInteger(p.width) || !Number.isInteger(p.height) || !Array.isArray(p.clues)) throw new Error('missing puzzle');
   if (!Array.isArray(sol) || sol.length !== p.width * p.height) throw new Error('solution missing or wrong size');
   const solution = Int32Array.from(sol);
   if (!verify(createEngine(p), solution)) throw new Error('solution does not satisfy the rules');
-  const starsRaw = Number(record.stars ?? record.difficulty ?? 1);
-  const difficultyRaw = Number(record.difficulty ?? starsRaw);
-  const stars = Math.max(0, Math.min(7, Number.isFinite(starsRaw) ? Math.round(starsRaw) : 1));
-  const difficulty = Number.isFinite(difficultyRaw) ? difficultyRaw : stars;
+  // An absent/invalid rating stays unrated; it is not silently turned into one star.
+  const difficulty = validRating(record.difficulty) ?? validRating(record.stars) ?? undefined;
+  const starsRaw = validRating(record.stars) ?? validRating(record.difficulty);
+  const stars = starsRaw === null ? 0 : Math.max(1, Math.min(7, Math.round(starsRaw)));
   if (worker) {
     worker.terminate();
     worker = null;
@@ -475,77 +474,299 @@ function loadPuzzleRecord(item: ImportedPuzzle | Puzzle): void {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function fillLibrary(items: ImportedPuzzle[]): void {
-  importedBank = items;
-  const select = $<HTMLSelectElement>('library-select');
-  select.replaceChildren();
-  let group: HTMLOptGroupElement | null = null;
-  let category = '';
-  items.forEach((item, i) => {
-    const label = item.id ?? item.title ?? `Puzzle ${i + 1}`;
-    const cut = label.lastIndexOf('/');
-    if (cut >= 0 && label.slice(0, cut) !== category) {
-      category = label.slice(0, cut);
-      group = document.createElement('optgroup');
-      group.label = category;
-      select.append(group);
+// -- puzzle library ------------------------------------------------------------------
+
+let library: LibraryDocument | null = null;
+/** Source index (`entry.index`) of the row shown in the detail panel. */
+let librarySelection: number | null = null;
+let librarySort: LibrarySort = 'number';
+let libraryDir: LibraryDirection = 'asc';
+let libraryGrouping: LibraryGrouping = 'group';
+
+const librarySortEl = $<HTMLSelectElement>('library-sort');
+const libraryGroupEl = $<HTMLSelectElement>('library-group');
+const libraryDirBtn = $<HTMLButtonElement>('library-dir');
+const libraryList = $('library-list');
+
+function errorText(e: unknown): string {
+  if (e instanceof LibraryError) {
+    const at = (e.index ?? 0) + 1;
+    switch (e.code) {
+      case 'empty':
+        return M.libraryErrEmpty;
+      case 'shape':
+        return M.libraryErrShape;
+      case 'entry':
+        return M.libraryErrEntry(at);
+      case 'puzzle':
+        return M.libraryErrPuzzle(at);
+      case 'solution':
+        return M.libraryErrSolution(at);
     }
-    const opt = document.createElement('option');
-    opt.value = String(i);
-    const diff = Math.round(Number(item.stars ?? item.difficulty ?? 0));
-    const stars = Number.isFinite(diff) && diff > 0 ? ` · ${'★'.repeat(Math.max(0, Math.min(7, diff)))}` : '';
-    opt.textContent = (cut >= 0 ? label.slice(cut + 1) : label) + stars;
-    (cut >= 0 && group ? group : select).append(opt);
-  });
-  select.selectedIndex = 0;
+  }
+  return e instanceof Error ? e.message : String(e);
 }
 
-function loadImported(raw: unknown): void {
-  const list = (Array.isArray(raw) ? raw : [raw]) as (ImportedPuzzle | Puzzle)[];
-  if (!list.length) throw new Error('empty JSON');
-  if (list.length === 1) {
-    loadPuzzleRecord(list[0]);
+function formatNumber(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 100) / 100);
+}
+
+function starText(rating: number): string {
+  const n = Math.max(1, Math.min(7, Math.round(rating)));
+  return '★'.repeat(n) + '☆'.repeat(7 - n);
+}
+
+/** Compact rating for list rows; unrated entries stay visibly unrated. */
+function ratingText(difficulty: number | null): string {
+  return difficulty === null ? M.unrated : `${'★'.repeat(Math.max(1, Math.min(7, Math.round(difficulty))))} ${formatNumber(difficulty)}`;
+}
+
+function ruleNamesFor(p: Puzzle): string[] {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string | undefined) => {
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      names.push(name);
+    }
+  };
+  if (p.walls?.length) add(M.rule.fixedWalls);
+  const byKind = M.rule as unknown as Record<string, string>;
+  for (const clue of p.clues) add(byKind[clue.type] ?? clue.type);
+  return names;
+}
+
+/** Paint a region map from the solution labels: thumbnails and the detail preview. */
+function drawThumbnail(canvas: HTMLCanvasElement, puzzle: Puzzle, labels: number[]): void {
+  const dpr = window.devicePixelRatio || 1;
+  const pad = 8;
+  const cell = Math.max(5, Math.min(18, Math.floor(196 / Math.max(puzzle.width, puzzle.height))));
+  const w = puzzle.width * cell + pad * 2;
+  const h = puzzle.height * cell + pad * 2;
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  canvas.style.width = `${w}px`;
+  canvas.style.height = `${h}px`;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#34333a';
+  ctx.fillRect(0, 0, w, h);
+  const holes = new Set(puzzle.holes ?? []);
+  const region = (x: number, y: number): number | null => {
+    if (x < 0 || y < 0 || x >= puzzle.width || y >= puzzle.height) return null;
+    const i = y * puzzle.width + x;
+    if (holes.has(i)) return null;
+    const label = labels[i];
+    return label === undefined || label < 0 ? null : label;
+  };
+  for (let y = 0; y < puzzle.height; y++) {
+    for (let x = 0; x < puzzle.width; x++) {
+      const label = region(x, y);
+      if (label === null) continue;
+      ctx.fillStyle = `hsl(${(label * 137.508 + 18) % 360} 48% 62%)`;
+      ctx.fillRect(pad + x * cell + 0.5, pad + y * cell + 0.5, cell - 1, cell - 1);
+    }
+  }
+  const differs = (a: number | null, b: number | null) => a !== b && (a !== null || b !== null);
+  ctx.strokeStyle = 'rgba(255, 252, 246, 0.9)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let y = 0; y < puzzle.height; y++) {
+    for (let x = 0; x <= puzzle.width; x++) {
+      if (differs(region(x - 1, y), region(x, y))) {
+        const px = pad + x * cell;
+        ctx.moveTo(px, pad + y * cell);
+        ctx.lineTo(px, pad + (y + 1) * cell);
+      }
+    }
+  }
+  for (let y = 0; y <= puzzle.height; y++) {
+    for (let x = 0; x < puzzle.width; x++) {
+      if (differs(region(x, y - 1), region(x, y))) {
+        const py = pad + y * cell;
+        ctx.moveTo(pad + x * cell, py);
+        ctx.lineTo(pad + (x + 1) * cell, py);
+      }
+    }
+  }
+  ctx.stroke();
+}
+
+function selectedLibraryEntry(): LibraryEntry | null {
+  if (!library || librarySelection === null) return null;
+  return library.entries.find((entry) => entry.index === librarySelection) ?? null;
+}
+
+function renderLibraryDetail(): void {
+  const entry = selectedLibraryEntry();
+  $('library-detail-empty').hidden = entry !== null;
+  $('library-detail-content').hidden = entry === null;
+  if (!entry) return;
+  $('library-meta-title').textContent = entry.title;
+  $('library-meta-id').textContent = entry.id || '—';
+  $('library-meta-number').textContent = entry.number || '—';
+  $('library-meta-group').textContent = entry.group || M.groupUngrouped;
+  $('library-meta-difficulty').textContent =
+    entry.difficulty === null ? M.unrated : M.difficultyLabel(starText(entry.difficulty), formatNumber(entry.difficulty));
+  $('library-meta-size').textContent = `${entry.puzzle.width} × ${entry.puzzle.height}`;
+  $('library-meta-rules').textContent = ruleNamesFor(entry.puzzle).join(' · ') || '—';
+  drawThumbnail($<HTMLCanvasElement>('library-thumb'), entry.puzzle, entry.solution);
+}
+
+function selectLibraryEntry(index: number): void {
+  if (!library || !library.entries.some((entry) => entry.index === index)) return;
+  librarySelection = index;
+  for (const row of libraryList.querySelectorAll<HTMLElement>('.library-row')) {
+    const on = Number(row.dataset.index) === index;
+    row.classList.toggle('selected', on);
+    row.setAttribute('aria-selected', String(on));
+  }
+  renderLibraryDetail();
+}
+
+function syncLibraryControls(): void {
+  librarySortEl.value = librarySort;
+  libraryGroupEl.value = libraryGrouping;
+  const text = libraryDir === 'asc' ? M.sortAsc : M.sortDesc;
+  libraryDirBtn.textContent = `${text} ${libraryDir === 'asc' ? '↑' : '↓'}`;
+  libraryDirBtn.title = text;
+  libraryDirBtn.setAttribute('aria-label', text);
+}
+
+function renderLibrary(): void {
+  if (!library) return;
+  $('library-title').textContent = library.name || M.libraryTitle;
+  libraryList.replaceChildren();
+  const sections = groupEntries(sortEntries(library.entries, librarySort, libraryDir), libraryGrouping);
+  for (const section of sections) {
+    const box = document.createElement('div');
+    box.className = 'library-section';
+    box.setAttribute('role', 'group');
+    if (libraryGrouping !== 'none') {
+      const heading = document.createElement('div');
+      heading.className = 'library-group-head';
+      if (libraryGrouping === 'difficulty') {
+        heading.textContent = section.difficulty === null ? M.unrated : M.difficultyGroup(formatNumber(section.difficulty));
+      } else {
+        heading.textContent = section.group || M.groupUngrouped;
+      }
+      heading.id = `library-heading-${section.key.replace(/[^a-zA-Z0-9_-]/g, '-')}`;
+      box.setAttribute('aria-labelledby', heading.id);
+      box.append(heading);
+    }
+    for (const entry of section.entries) {
+      const row = document.createElement('div');
+      row.className = 'library-row';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(entry.index === librarySelection));
+      row.tabIndex = 0;
+      row.dataset.index = String(entry.index);
+      if (entry.index === librarySelection) row.classList.add('selected');
+      row.addEventListener('click', () => selectLibraryEntry(entry.index));
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          selectLibraryEntry(entry.index);
+        }
+      });
+
+      const main = document.createElement('span');
+      main.className = 'library-row-main';
+      const title = document.createElement('span');
+      title.className = 'library-row-title';
+      title.textContent = entry.title;
+      const sub = document.createElement('span');
+      sub.className = 'library-row-sub';
+      sub.textContent = [entry.number ? `#${entry.number}` : '', entry.group, ratingText(entry.difficulty)].filter(Boolean).join(' · ');
+      main.append(title, sub);
+
+      const play = document.createElement('button');
+      play.type = 'button';
+      play.className = 'library-play';
+      play.textContent = '▶';
+      play.title = M.playTitle;
+      play.setAttribute('aria-label', `${M.play}: ${entry.title}`);
+      play.addEventListener('click', (e) => {
+        e.stopPropagation();
+        libraryDialog.close();
+        try {
+          loadPuzzleRecord(entry.record);
+        } catch (err) {
+          warn(M.importError(errorText(err)), M.importErrorTitle);
+        }
+      });
+      play.addEventListener('keydown', (e) => e.stopPropagation());
+
+      row.append(main, play);
+      box.append(row);
+    }
+    libraryList.append(box);
+  }
+  renderLibraryDetail();
+}
+
+function openLibrary(lib: LibraryDocument): void {
+  library = lib;
+  librarySelection = lib.entries[0]?.index ?? null;
+  syncLibraryControls();
+  renderLibrary();
+  if (!libraryDialog.open) libraryDialog.showModal();
+}
+
+/** "Import puzzle": one record loads at once; arrays/wrappers open the library browser. */
+function importPuzzleJson(raw: unknown): void {
+  if (Array.isArray(raw)) {
+    if (!raw.length) throw new LibraryError('empty');
+    const lib = parseLibrary(raw);
+    if (lib.entries.length === 1) loadPuzzleRecord(lib.entries[0].record);
+    else openLibrary(lib);
     return;
   }
-  fillLibrary(list as ImportedPuzzle[]);
-  libraryDialog.showModal();
+  if (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).puzzles)) {
+    openLibrary(parseLibrary(raw));
+    return;
+  }
+  const lib = parseLibrary(raw);
+  loadPuzzleRecord(lib.entries[0].record);
 }
 
 $('import').addEventListener('click', () => $<HTMLInputElement>('import-file').click());
+$('import-library').addEventListener('click', () => $<HTMLInputElement>('import-library-file').click());
 $('import-file').addEventListener('change', async () => {
   const input = $<HTMLInputElement>('import-file');
   const file = input.files?.[0];
   input.value = '';
   if (!file) return;
   try {
-    loadImported(JSON.parse(await file.text()));
+    importPuzzleJson(JSON.parse(await file.text()));
   } catch (e) {
-    warn(M.importError(e instanceof Error ? e.message : String(e)));
+    warn(M.importError(errorText(e)), M.importErrorTitle);
   }
 });
-$('originals').addEventListener('click', async () => {
+$('import-library-file').addEventListener('change', async () => {
+  const input = $<HTMLInputElement>('import-library-file');
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
   try {
-    if (!importedBank.length) {
-      const res = await fetch(new URL('./puzzles/originals.json?v=1229', document.baseURI));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (!Array.isArray(data)) throw new Error('bad puzzle library');
-      fillLibrary(data);
-    }
-    libraryDialog.showModal();
+    openLibrary(parseLibrary(JSON.parse(await file.text())));
   } catch (e) {
-    warn(M.importError(e instanceof Error ? e.message : String(e)));
+    warn(M.libraryImportError(errorText(e)), M.libraryErrorTitle);
   }
 });
-$('library-load').addEventListener('click', () => {
-  const item = importedBank[Number($<HTMLSelectElement>('library-select').value)];
-  if (!item) return;
-  libraryDialog.close();
-  try {
-    loadPuzzleRecord(item);
-  } catch (e) {
-    warn(M.importError(e instanceof Error ? e.message : String(e)));
-  }
+librarySortEl.addEventListener('change', () => {
+  librarySort = librarySortEl.value as LibrarySort;
+  renderLibrary();
+});
+libraryGroupEl.addEventListener('change', () => {
+  libraryGrouping = libraryGroupEl.value as LibraryGrouping;
+  renderLibrary();
+});
+libraryDirBtn.addEventListener('click', () => {
+  libraryDir = libraryDir === 'asc' ? 'desc' : 'asc';
+  syncLibraryControls();
+  renderLibrary();
 });
 $('library-cancel').addEventListener('click', () => libraryDialog.close());
 $('library-close').addEventListener('click', () => libraryDialog.close());

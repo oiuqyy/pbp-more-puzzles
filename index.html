@@ -81,16 +81,49 @@
     </dialog>
     <dialog id="library-dialog">
       <div class="dialog-head">
-        <strong data-i18n="originals">원작 퍼즐</strong>
+        <strong id="library-title" data-i18n="libraryTitle">퍼즐 라이브러리</strong>
         <button type="button" id="library-close" class="icon small-icon" data-i18n-aria="close" data-i18n-title="close">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
-      <p class="muted" data-i18n="libraryHint">플레이할 퍼즐을 고르세요.</p>
-      <select id="library-select" size="12" style="width:100%;min-width:300px"></select>
+      <p class="muted" data-i18n="libraryHint">퍼즐을 클릭해 정보를 보고, 오른쪽 ▶ 버튼으로 바로 시작하세요.</p>
+      <div id="library-controls">
+        <label><span data-i18n="sortBy">정렬</span>
+          <select id="library-sort">
+            <option value="title" data-i18n="sortTitle">제목</option>
+            <option value="number" data-i18n="sortNumber" selected>번호</option>
+            <option value="difficulty" data-i18n="sortDifficulty">난이도</option>
+          </select>
+        </label>
+        <button type="button" id="library-dir" data-i18n="sortAsc">오름차순</button>
+        <label><span data-i18n="groupBy">그룹</span>
+          <select id="library-group">
+            <option value="none" data-i18n="groupNone">그룹 없음</option>
+            <option value="group" data-i18n="groupCategory" selected>분류</option>
+            <option value="difficulty" data-i18n="groupDifficulty">난이도</option>
+          </select>
+        </label>
+      </div>
+      <div id="library-body">
+        <div id="library-list" role="listbox" aria-labelledby="library-title"></div>
+        <aside id="library-detail" aria-live="polite">
+          <div id="library-detail-empty" class="muted" data-i18n="librarySelectHint">퍼즐을 선택하면 정보와 미리보기가 표시됩니다.</div>
+          <div id="library-detail-content" hidden>
+            <canvas id="library-thumb" aria-hidden="true"></canvas>
+            <dl id="library-meta">
+              <dt data-i18n="metaTitle">제목</dt><dd id="library-meta-title"></dd>
+              <dt data-i18n="metaId">ID</dt><dd id="library-meta-id"></dd>
+              <dt data-i18n="metaNumber">번호</dt><dd id="library-meta-number"></dd>
+              <dt data-i18n="metaGroup">분류</dt><dd id="library-meta-group"></dd>
+              <dt data-i18n="metaDifficulty">난이도</dt><dd id="library-meta-difficulty"></dd>
+              <dt data-i18n="metaSize">크기</dt><dd id="library-meta-size"></dd>
+              <dt data-i18n="metaRules">규칙</dt><dd id="library-meta-rules"></dd>
+            </dl>
+          </div>
+        </aside>
+      </div>
       <div class="dialog-actions">
         <button type="button" id="library-cancel" data-i18n="cancel">취소</button>
-        <button type="button" id="library-load" class="primary" data-i18n="load">불러오기</button>
       </div>
     </dialog>
     <div id="app">
@@ -175,8 +208,9 @@
           <label><span data-i18n="seed">seed</span> <input type="text" id="seed" data-i18n-placeholder="seedPlaceholder" placeholder="비우면 랜덤" /></label>
           <button type="submit" id="generate" data-i18n="generate">창 만들기</button>
           <button type="button" id="import" data-i18n="importPuzzle">퍼즐 가져오기</button>
-          <button type="button" id="originals" data-i18n="originals">원작 퍼즐</button>
+          <button type="button" id="import-library" data-i18n="importLibrary">라이브러리 가져오기</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden />
+          <input type="file" id="import-library-file" accept=".json,application/json" hidden />
           <div id="gen-status" class="muted"></div>
         </form>
         <footer id="credit" class="small muted">
