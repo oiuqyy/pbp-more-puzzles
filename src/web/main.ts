@@ -4,6 +4,7 @@ import { RULE_KINDS, type Puzzle, type RuleKind } from '../engine/types.ts';
 import { ruleConflict, type GenerateOptions } from '../engine/generator/generate.ts';
 import { checkCompletion, findViolations, nextHint } from './analysis.ts';
 import { Board, shapeIcon, solutionView } from './board.ts';
+import { drawPuzzlePreview } from './preview.ts';
 import { PlayerState, WALL } from './model.ts';
 import type { WorkerIn, WorkerOut } from './worker.ts';
 import { M, applyStatic, lang, nextLang, setLang } from './i18n.ts';
@@ -561,63 +562,6 @@ function ruleNamesFor(p: Puzzle): string[] {
   return names;
 }
 
-/** Paint a region map from the solution labels: thumbnails and the detail preview. */
-function drawThumbnail(canvas: HTMLCanvasElement, puzzle: Puzzle, labels: number[]): void {
-  const dpr = window.devicePixelRatio || 1;
-  const pad = 8;
-  const cell = Math.max(5, Math.min(18, Math.floor(196 / Math.max(puzzle.width, puzzle.height))));
-  const w = puzzle.width * cell + pad * 2;
-  const h = puzzle.height * cell + pad * 2;
-  canvas.width = Math.round(w * dpr);
-  canvas.height = Math.round(h * dpr);
-  canvas.style.width = `${w}px`;
-  canvas.style.height = `${h}px`;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#34333a';
-  ctx.fillRect(0, 0, w, h);
-  const holes = new Set(puzzle.holes ?? []);
-  const region = (x: number, y: number): number | null => {
-    if (x < 0 || y < 0 || x >= puzzle.width || y >= puzzle.height) return null;
-    const i = y * puzzle.width + x;
-    if (holes.has(i)) return null;
-    const label = labels[i];
-    return label === undefined || label < 0 ? null : label;
-  };
-  for (let y = 0; y < puzzle.height; y++) {
-    for (let x = 0; x < puzzle.width; x++) {
-      const label = region(x, y);
-      if (label === null) continue;
-      ctx.fillStyle = `hsl(${(label * 137.508 + 18) % 360} 48% 62%)`;
-      ctx.fillRect(pad + x * cell + 0.5, pad + y * cell + 0.5, cell - 1, cell - 1);
-    }
-  }
-  const differs = (a: number | null, b: number | null) => a !== b && (a !== null || b !== null);
-  ctx.strokeStyle = 'rgba(255, 252, 246, 0.9)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  for (let y = 0; y < puzzle.height; y++) {
-    for (let x = 0; x <= puzzle.width; x++) {
-      if (differs(region(x - 1, y), region(x, y))) {
-        const px = pad + x * cell;
-        ctx.moveTo(px, pad + y * cell);
-        ctx.lineTo(px, pad + (y + 1) * cell);
-      }
-    }
-  }
-  for (let y = 0; y <= puzzle.height; y++) {
-    for (let x = 0; x < puzzle.width; x++) {
-      if (differs(region(x, y - 1), region(x, y))) {
-        const py = pad + y * cell;
-        ctx.moveTo(pad + x * cell, py);
-        ctx.lineTo(pad + (x + 1) * cell, py);
-      }
-    }
-  }
-  ctx.stroke();
-}
-
 function selectedLibraryEntry(): LibraryEntry | null {
   if (!library || librarySelection === null) return null;
   return library.entries.find((entry) => entry.index === librarySelection) ?? null;
@@ -636,7 +580,7 @@ function renderLibraryDetail(): void {
     entry.difficulty === null ? M.unrated : M.difficultyLabel(starText(entry.difficulty), formatNumber(entry.difficulty));
   $('library-meta-size').textContent = `${entry.puzzle.width} × ${entry.puzzle.height}`;
   $('library-meta-rules').textContent = ruleNamesFor(entry.puzzle).join(' · ') || '—';
-  drawThumbnail($<HTMLCanvasElement>('library-thumb'), entry.puzzle, entry.solution);
+  drawPuzzlePreview($<HTMLCanvasElement>('library-thumb'), entry.puzzle);
 }
 
 function selectLibraryEntry(index: number): void {
