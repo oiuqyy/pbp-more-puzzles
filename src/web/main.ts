@@ -526,7 +526,7 @@ $('import-file').addEventListener('change', async () => {
 $('originals').addEventListener('click', async () => {
   try {
     if (!importedBank.length) {
-      const res = await fetch(new URL('./puzzles/originals.json?v=20261224', document.baseURI));
+      const res = await fetch(new URL('./puzzles/originals.json?v=1229', document.baseURI));
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (!Array.isArray(data)) throw new Error('bad puzzle library');
