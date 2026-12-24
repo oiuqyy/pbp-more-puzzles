@@ -5,6 +5,7 @@ import { JOIN, WALL as EWALL, type State } from '../engine/state.ts';
 import { WALL, type PlayerState } from './model.ts';
 import { edgeBetween, neighbourInDirection, vertexCells, vertexEdges } from '../engine/grid.ts';
 import { isRectangle } from '../engine/rules/boxy.ts';
+import { palisadeAllowedSides } from '../engine/rules/topo.ts';
 import { canonical, parseKey, regionKey, shapeSize } from '../engine/shape.ts';
 import type { Puzzle } from '../engine/types.ts';
 
@@ -333,16 +334,23 @@ export function findViolations(puzzle: Puzzle, ps: PlayerState): Violations {
       }
     }
   }
-  // palisade: a drawn wall on a side that joins, or paint across a side that is a border
+  // palisade: the tile's pattern may be rotated, so only flag it when no
+  // allowed rotation fits the marks around the cell (a drawn wall where that
+  // rotation has no border, or paint across a border it does have).
   for (const p of palisades) {
-    for (let dir = 0; dir < 4; dir++) {
-      const n = neighbourInDirection(g, p.cell, dir);
-      if (n < 0) continue;
-      const e = edgeBetween(g, p.cell, n);
-      const wall = ((p.sides >> dir) & 1) === 1;
-      if (!wall && ps.edge[e] === WALL) bad.add(p.cell);
-      if (wall && ps.paint[p.cell] !== 0 && ps.paint[p.cell] === ps.paint[n]) bad.add(p.cell);
-    }
+    const allowed = palisadeAllowedSides(g, p.cell, p.sides);
+    const fits = allowed.some((m) => {
+      for (let dir = 0; dir < 4; dir++) {
+        const n = neighbourInDirection(g, p.cell, dir);
+        if (n < 0) continue;
+        const e = edgeBetween(g, p.cell, n);
+        const wall = ((m >> dir) & 1) === 1;
+        if (!wall && (ps.edge[e] === WALL || ps.fixed[e])) return false;
+        if (wall && ps.paint[p.cell] !== 0 && ps.paint[p.cell] === ps.paint[n]) return false;
+      }
+      return true;
+    });
+    if (!fits) bad.add(p.cell);
   }
   // bricky: four walls at a vertex; loopy: a wall touching the frame, or a vertex whose edges are all drawn with an odd count
   if (bricky || loopy) {

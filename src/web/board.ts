@@ -837,23 +837,37 @@ export class Board {
     ctx.fillText(t, px, py);
   }
 
-  /** Palisade tile: a small square whose sides are drawn thick where the cell's sides are borders. */
+  /**
+   * Palisade tile: a small diamond (a square turned 45°) whose four sides
+   * carry the tile's pattern, thick where the representative mask has a
+   * border. The diamond is a symbol, not a map of the cell's actual sides:
+   * the pattern may be rotated to fit the cell.
+   */
   private palisadeTile(sides: number, cell: number): void {
     const g = this.grid!;
     const x = cell % g.w;
     const y = (cell - x) / g.w;
     const ctx = this.ctx;
-    const half = this.cell * 0.22;
+    const r = this.cell * 0.3;
     const cx = this.pad + (x + 0.5) * this.cell;
     const cy = this.pad + (y + 0.5) * this.cell;
-    ctx.lineCap = 'square';
+    // corners clockwise from the top; side s is the side facing compass dir s
+    const corners: [number, number][] = [[cx, cy - r], [cx + r, cy], [cx, cy + r], [cx - r, cy]];
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(23,22,26,0.28)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(cx - half, cy - half, half * 2, half * 2);
+    ctx.beginPath();
+    for (let s = 0; s < 4; s++) {
+      const [ax, ay] = corners[s];
+      const [bx, by] = corners[(s + 1) % 4];
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+    }
+    ctx.stroke();
     ctx.strokeStyle = INK;
     ctx.lineWidth = Math.max(2.5, this.cell * 0.07);
     ctx.beginPath();
-    const corners: [number, number][] = [[cx - half, cy - half], [cx + half, cy - half], [cx + half, cy + half], [cx - half, cy + half]];
     for (let dir = 0; dir < 4; dir++) {
       if (!((sides >> dir) & 1)) continue;
       const [ax, ay] = corners[dir];
@@ -862,7 +876,6 @@ export class Board {
       ctx.lineTo(bx, by);
     }
     ctx.stroke();
-    ctx.lineCap = 'round';
   }
 
   private miniShape(key: ShapeKey, cell: number): void {

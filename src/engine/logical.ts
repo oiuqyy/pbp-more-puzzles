@@ -147,7 +147,7 @@ export const TECHNIQUE_LABELS: Record<string, string> = {
   'one-symbol': '구역마다 기호는 하나뿐이므로 두 기호 사이는 경계선입니다',
   'pocket-count': '경계선을 그으면 잘리는 칸 수로는 구역을 채울 수 없습니다',
   'boxy-fill': '직사각형 구역이므로 모서리 안쪽 칸은 모두 같은 구역입니다',
-  palisade: '울타리 기호가 이 변을 정합니다',
+  palisade: '울타리 기호를 어떻게 회전해도 이 변은 정해집니다',
   'mismatch-count': '작은 모양이 모두 쓰였으므로 이 구역은 더 나눌 수 없습니다',
   bricky: '한 꼭짓점에 경계선 넷이 모일 수 없으니 남은 변은 이어집니다',
   loopy: '꼭짓점의 경계선 수는 짝수여야 하므로 남은 변이 정해집니다',

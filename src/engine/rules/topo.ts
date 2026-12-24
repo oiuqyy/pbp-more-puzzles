@@ -4,45 +4,113 @@ import { JOIN, UNKNOWN, WALL, type Comp, type State } from '../state.ts';
 import type { Labels, PalisadeClue, WatchtowerClue } from '../types.ts';
 import type { Deduction, Rule } from './rule.ts';
 
+/** Rotate a side bitmask (N=1, E=2, S=4, W=8) a quarter turn clockwise. */
+export function rotateSides(sides: number, turns: number): number {
+  let m = sides & 15;
+  for (let i = 0; i < turns; i++) m = ((m << 1) | (m >> 3)) & 15;
+  return m;
+}
+
+/** The distinct side masks a representative pattern may be rotated to. */
+export function palisadeRotations(sides: number): number[] {
+  const out: number[] = [];
+  for (let turn = 0; turn < 4; turn++) {
+    const m = rotateSides(sides, turn);
+    if (!out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
+/** Rotations of a pattern consistent with the frame or hole sides around `cell`. */
+export function palisadeAllowedSides(g: Grid, cell: number, sides: number): number[] {
+  let frame = 0;
+  for (let dir = 0; dir < 4; dir++) if (neighbourInDirection(g, cell, dir) < 0) frame |= 1 << dir;
+  return palisadeRotations(sides).filter((m) => (m & frame) === frame);
+}
+
+interface PalisadeTile {
+  /** representative mask */
+  sides: number;
+  /** rotations consistent with the sides that touch the frame or a hole */
+  allowed: number[];
+  /** edge of each side, or -1 for a side on the frame */
+  edges: number[];
+}
+
 /**
- * Palisade: a tile shows which of its cell's four sides are borders. The
- * sides are facts from the start (tier 1); the difficulty of the original's
- * Palisade windows comes from reading several tiles together.
+ * Palisade: a tile shows a pattern of borders around its cell up to a quarter
+ * turn. The sides of the representative mask are rotated together: any of the
+ * distinct rotations that keeps every side on the frame or a hole a border is
+ * possible. Known edges filter those rotations; a rotation that fits them all
+ * may still be ruled out as soon as one of its sides conflicts. A side that
+ * every remaining rotation agrees on is a tier-1 deduction.
  */
 export class PalisadeRule implements Rule {
   readonly kind = 'palisade';
-  private clues: PalisadeClue[];
-  constructor(clues: PalisadeClue[]) {
-    this.clues = clues;
+  private tiles: PalisadeTile[];
+  constructor(clues: PalisadeClue[], grid: Grid) {
+    this.tiles = clues.map((c) => {
+      const edges: number[] = [];
+      for (let dir = 0; dir < 4; dir++) {
+        const n = neighbourInDirection(grid, c.cell, dir);
+        edges.push(n < 0 ? -1 : edgeBetween(grid, c.cell, n));
+      }
+      // A rotation must include every side that touches the frame or a hole.
+      return { sides: c.sides, allowed: palisadeAllowedSides(grid, c.cell, c.sides), edges };
+    });
   }
 
-  init(state: State, out: Deduction[]): boolean {
-    const g = state.grid;
-    for (const c of this.clues) {
-      for (let dir = 0; dir < 4; dir++) {
-        const n = neighbourInDirection(g, c.cell, dir);
-        const wall = (c.sides >> dir) & 1;
-        if (n < 0) {
-          if (!wall) return false; // a side on the frame or a hole is always a border
-          continue;
+  /**
+   * Filter each tile's rotations by the state's known edges, fail when none is
+   * left, and deduce every unknown side on which all remaining rotations agree.
+   */
+  private deduce(state: State, out: Deduction[]): boolean {
+    for (const t of this.tiles) {
+      const remaining = t.allowed.filter((m) => {
+        for (let dir = 0; dir < 4; dir++) {
+          const e = t.edges[dir];
+          if (e < 0 || state.edge[e] === UNKNOWN) continue;
+          const wall = (m >> dir) & 1;
+          if ((state.edge[e] === WALL) !== (wall === 1)) return false;
         }
-        out.push({ edge: edgeBetween(g, c.cell, n), value: wall ? WALL : JOIN, technique: 'palisade', tier: 1 });
+        return true;
+      });
+      if (remaining.length === 0) return false;
+      for (let dir = 0; dir < 4; dir++) {
+        const e = t.edges[dir];
+        if (e < 0 || state.edge[e] !== UNKNOWN) continue;
+        const wall = ((remaining[0] >> dir) & 1) === 1;
+        if (remaining.every((m) => (((m >> dir) & 1) === 1) === wall)) {
+          out.push({ edge: e, value: wall ? WALL : JOIN, technique: 'palisade', tier: 1 });
+        }
       }
     }
     return true;
   }
 
-  propagate(): boolean {
-    return true;
+  init(state: State, out: Deduction[]): boolean {
+    return this.deduce(state, out);
+  }
+
+  propagate(state: State, out: Deduction[]): boolean {
+    return this.deduce(state, out);
   }
 
   check(g: Grid, labels: Labels): boolean {
-    for (const c of this.clues) {
+    for (const t of this.tiles) {
+      let actual = 0;
+      // Recompute the sides from the solution: frame/hole sides are borders.
       for (let dir = 0; dir < 4; dir++) {
-        const n = neighbourInDirection(g, c.cell, dir);
-        const wall = ((c.sides >> dir) & 1) === 1;
-        if (n < 0 ? !wall : (labels[c.cell] !== labels[n]) !== wall) return false;
+        const e = t.edges[dir];
+        if (e < 0) {
+          actual |= 1 << dir;
+        } else {
+          const a = g.edgeA[e];
+          const b = g.edgeB[e];
+          if (labels[a] !== labels[b]) actual |= 1 << dir;
+        }
       }
+      if (!palisadeRotations(t.sides).includes(actual)) return false;
     }
     return true;
   }

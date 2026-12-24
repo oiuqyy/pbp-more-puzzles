@@ -160,9 +160,11 @@ export interface MismatchClue {
 }
 
 /**
- * Palisade: the four sides of `cell` are borders exactly where `sides` has a
- * bit set (N = 1, E = 2, S = 4, W = 8). A side on the board's edge or on a
- * hole is a border, so those bits are always set.
+ * Palisade: the four sides of `cell` are borders exactly where one of the
+ * 90-degree rotations of `sides` has a bit set (N = 1, E = 2, S = 4, W = 8).
+ * `sides` is a representative of the tile's pattern; how it is turned is part
+ * of the clue. A side on the board's edge or on a hole is always a border, so
+ * only rotations that keep those sides set are allowed.
  */
 export interface PalisadeClue {
   type: 'palisade';

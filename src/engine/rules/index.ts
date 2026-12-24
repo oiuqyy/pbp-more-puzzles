@@ -52,7 +52,7 @@ export function buildRules(puzzle: Puzzle, grid: Grid): Rule[] {
   if (match) rules.push(new MatchRule());
   if (mismatch) rules.push(new MismatchRule(ofType(puzzle.clues, 'boxy').length > 0));
   const pal = ofType(puzzle.clues, 'palisade');
-  if (pal.length) rules.push(new PalisadeRule(pal));
+  if (pal.length) rules.push(new PalisadeRule(pal, grid));
   if (ofType(puzzle.clues, 'bricky').length) rules.push(new BrickyRule());
   if (ofType(puzzle.clues, 'loopy').length) rules.push(new LoopyRule());
   const wt = ofType(puzzle.clues, 'watchtower');
