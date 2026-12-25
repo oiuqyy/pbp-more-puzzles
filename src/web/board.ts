@@ -26,6 +26,91 @@ const DOUBLE_TAP_MS = 320;
 const VERTEX_HIT_RADIUS = 0.3;
 /** Distance within which a right-button stroke removes a player-drawn wall, in cell units. */
 const WALL_ERASE_RADIUS = 0.15;
+/** Smallest cell edge the layout tries to keep; an extremely tight box may shrink below it. */
+const MIN_CELL = 12;
+/** Largest cell edge the layout allows. */
+const MAX_CELL = 72;
+/** Frame around the grid inside the canvas, in CSS pixels. */
+const BOARD_PAD = 12;
+/** Clearance kept between the canvas and the content box of the stone wall. */
+const BOARD_GAP = 8;
+
+export type BoardButton = 'paint' | 'erase';
+
+/**
+ * Which action a pointer button performs. The secondary button always erases;
+ * the primary button paints, or erases while the touch UI's left/right swap is
+ * on (a finger has no secondary button). Other buttons do nothing.
+ */
+export function effectiveButton(button: number, swap: boolean): BoardButton | null {
+  if (button === 2) return 'erase';
+  if (button !== 0) return null;
+  return swap ? 'erase' : 'paint';
+}
+
+/** The displayed box of the canvas (`getBoundingClientRect`). */
+export interface CanvasRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * A pointer position in board coordinates (CSS pixels of the logical canvas).
+ * The canvas is drawn at logicalW × logicalH but may be displayed larger or
+ * smaller (a CSS `max-width`, page zoom, an ancestor transform): scale the
+ * pointer with the displayed box so the cell under the finger is the cell hit.
+ */
+export function canvasPoint(rect: CanvasRect, logicalW: number, logicalH: number, clientX: number, clientY: number): [number, number] {
+  const sx = rect.width > 0 ? logicalW / rect.width : 1;
+  const sy = rect.height > 0 ? logicalH / rect.height : 1;
+  return [(clientX - rect.left) * sx, (clientY - rect.top) * sy];
+}
+
+export interface BoardFit {
+  cell: number;
+  pad: number;
+}
+
+/**
+ * Cell edge and frame padding for a grid that must fit a w×h area (CSS px).
+ * The cell is always square; when the grid does not fit at its preferred size
+ * the cell shrinks instead of the canvas overflowing its box (which the browser
+ * would otherwise squash non-uniformly under `max-width: 100%`, leaving the
+ * drawing and the hit-test geometry out of step).
+ *
+ * A tight box first gives up the frame padding to keep MIN_CELL, and only when
+ * not even a 1px cell fits does the result exceed the box.
+ */
+export function fitBoard(
+  gridW: number,
+  gridH: number,
+  areaW: number,
+  areaH: number,
+  pad = BOARD_PAD,
+  gap = BOARD_GAP,
+  minCell = MIN_CELL,
+  maxCell = MAX_CELL,
+): BoardFit {
+  const w = Math.max(1, gridW);
+  const h = Math.max(1, gridH);
+  const fit = (p: number) => Math.min(maxCell, Math.floor((areaW - gap - 2 * p) / w), Math.floor((areaH - gap - 2 * p) / h));
+  let p = pad;
+  let cell = fit(p);
+  if (cell < minCell) {
+    // Too tight for a readable cell: trim the frame first.
+    const room = Math.min((areaW - gap - minCell * w) / 2, (areaH - gap - minCell * h) / 2);
+    p = Math.max(0, Math.min(pad, Math.floor(room)));
+    cell = fit(p);
+  }
+  if (cell < 1) {
+    // Nothing fits at a usable size: use the whole box and the smallest possible cell.
+    p = 0;
+    cell = fit(0);
+  }
+  return { cell: Math.max(1, Math.min(maxCell, cell)), pad: p };
+}
 
 /**
  * Grid vertex under a board-canvas point (CSS pixels), or null. The whole
@@ -101,6 +186,7 @@ type Hit = { cell: number };
  *                           adjacent vertices to toggle the walls along the way
  *   long-press on a cell    show the size of its paint region, or of the empty area around it
  *   eraser mode             tap/drag removes paint (walls are removed by tapping them)
+ *   swapped buttons (mobile) the primary touch/pen does the right button's job above
  */
 export class Board {
   readonly canvas: HTMLCanvasElement;
@@ -114,6 +200,8 @@ export class Board {
   grid: Grid | null = null;
   ps: PlayerState | null = null;
   eraser = false;
+  /** Touch/mobile: the primary button erases cells and drawn walls like the right button. */
+  swapButtons = false;
   /** when set, this state is drawn instead of the player's and input is ignored (solution reveal) */
   reveal: PlayerState | null = null;
   hint: Hint | Mistake | null = null;
@@ -137,7 +225,10 @@ export class Board {
   private now = 0;
   private anim: number | null = null;
   private cell = 64;
-  private pad = 12;
+  private pad = BOARD_PAD;
+  /** logical CSS size of the canvas as laid out; the displayed box may be scaled from it */
+  private cssW = 0;
+  private cssH = 0;
   private cb: BoardCallbacks;
 
   // gesture state
@@ -202,13 +293,16 @@ export class Board {
     // above the window takes its share of the height
     const cs = getComputedStyle(wrap);
     const strip = wrap.querySelector<HTMLElement>('.goal-area');
-    const stripH = strip && !strip.hidden ? strip.offsetHeight + 8 : 0;
-    const innerW = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const stripH = strip && !strip.hidden ? strip.offsetHeight + BOARD_GAP : 0;
+    const innerW = (wrap.clientWidth || 9999) - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
     const innerH = (wrap.clientHeight || 9999) - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - stripH;
-    const avail = Math.min(innerW, innerH) - 2 * this.pad - 8;
-    this.cell = Math.max(30, Math.min(72, Math.floor(avail / Math.max(this.grid.w, this.grid.h))));
+    const fit = fitBoard(this.grid.w, this.grid.h, innerW, innerH);
+    this.cell = fit.cell;
+    this.pad = fit.pad;
     const cssW = this.grid.w * this.cell + 2 * this.pad;
     const cssH = this.grid.h * this.cell + 2 * this.pad;
+    this.cssW = cssW;
+    this.cssH = cssH;
     const dpr = window.devicePixelRatio || 1;
     this.canvas.style.width = `${cssW}px`;
     this.canvas.style.height = `${cssH}px`;
@@ -283,16 +377,19 @@ export class Board {
 
   private pos(e: PointerEvent): [number, number] {
     const r = this.canvas.getBoundingClientRect();
-    return [e.clientX - r.left, e.clientY - r.top];
+    const w = this.cssW || r.width;
+    const h = this.cssH || r.height;
+    return canvasPoint(r, w, h, e.clientX, e.clientY);
   }
 
   // -- gestures ----------------------------------------------------------------
 
   private onDown(e: PointerEvent): void {
     if (!this.ps || this.reveal || this.pointerId !== -1) return;
-    if (e.button !== 0 && e.button !== 2) return;
+    const action = effectiveButton(e.button, this.swapButtons);
+    if (!action) return;
     const p = this.pos(e);
-    const vertex = e.button === 0 ? this.vertexAt(...p) : null;
+    const vertex = action === 'paint' ? this.vertexAt(...p) : null;
     const hit = vertex ? null : this.hit(...p);
     if (!vertex && !hit) return;
     e.preventDefault();
@@ -308,9 +405,10 @@ export class Board {
     this.hint = null;
     this.wallVertex = null;
     const ps = this.ps;
-    this.button = e.button === 2 ? 'erase' : 'paint';
+    this.button = action;
     if (this.button === 'erase') {
-      // The right button erases cells it touches and removes drawn walls it crosses.
+      // The right button (or a swapped primary button) erases cells it touches
+      // and removes drawn walls it crosses.
       this.lastErase = null;
       this.eraseAlong(p, p);
       return;

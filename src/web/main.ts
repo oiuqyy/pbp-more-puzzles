@@ -99,6 +99,23 @@ const board = new Board($<HTMLCanvasElement>('board'), {
   },
 });
 
+// Touch screens have no right mouse button: the toolbar offers a toggle that
+// makes the primary button erase cells and drawn walls like the right one.
+const swapBtn = $<HTMLButtonElement>('swap-buttons');
+
+function syncSwapButton(): void {
+  const swap = board.swapButtons;
+  swapBtn.textContent = swap ? M.swapRight : M.swapLeft;
+  swapBtn.title = swap ? M.swapRightTitle : M.swapLeftTitle;
+  swapBtn.setAttribute('aria-pressed', String(swap));
+  swapBtn.classList.toggle('active', swap);
+}
+swapBtn.addEventListener('click', () => {
+  board.swapButtons = !board.swapButtons;
+  syncSwapButton();
+});
+syncSwapButton();
+
 // -- options / URL -------------------------------------------------------------
 
 function readOptions(): GenerateOptions {
