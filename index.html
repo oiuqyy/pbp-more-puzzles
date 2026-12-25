@@ -85,6 +85,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
         </button>
       </div>
+      <section id="bookshelf" aria-labelledby="bookshelf-title">
+        <strong id="bookshelf-title" data-i18n="bookshelf">책장</strong>
+        <div id="bookshelf-list" role="listbox" aria-labelledby="bookshelf-title"></div>
+      </section>
       <p class="muted" data-i18n="libraryHint">퍼즐을 클릭해 정보를 보고, 오른쪽 ▶ 버튼으로 바로 시작하세요.</p>
       <div id="library-controls">
         <label><span data-i18n="sortBy">정렬</span>
@@ -210,7 +214,7 @@
           <button type="button" id="import" data-i18n="importPuzzle">퍼즐 가져오기</button>
           <button type="button" id="import-library" data-i18n="importLibrary">라이브러리 가져오기</button>
           <input type="file" id="import-file" accept=".json,application/json" hidden />
-          <input type="file" id="import-library-file" accept=".json,application/json" hidden />
+          <input type="file" id="import-library-file" accept=".json,application/json" multiple hidden />
           <div id="gen-status" class="muted"></div>
         </form>
         <footer id="credit" class="small muted">

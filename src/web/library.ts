@@ -65,10 +65,11 @@ export interface LibraryDirectoryNode {
   entries: LibraryEntry[];
 }
 
-/** Whether a library row is the preview selection and/or the puzzle being played. */
+/** Whether a library row is the preview selection, the puzzle being played and/or permanently solved. */
 export interface LibraryRowFlags {
   selected: boolean;
   active: boolean;
+  solved: boolean;
 }
 
 export type LibraryErrorCode = 'empty' | 'shape' | 'entry' | 'puzzle' | 'solution';
@@ -367,10 +368,20 @@ export function buildDirectoryTree(entries: readonly LibraryEntry[]): LibraryDir
   return root;
 }
 
-/** Which row styles apply: the preview selection and/or the puzzle being played. */
-export function libraryRowFlags(index: number, selectedIndex: number | null, activeIndex: number | null): LibraryRowFlags {
+/**
+ * Which row styles apply: the preview selection, the puzzle being played and
+ * the permanent solved mark. Solved is passed per entry (not per index) so it
+ * follows the puzzle, not its position in the current book.
+ */
+export function libraryRowFlags(
+  index: number,
+  selectedIndex: number | null,
+  activeIndex: number | null,
+  solved = false,
+): LibraryRowFlags {
   return {
     selected: selectedIndex !== null && index === selectedIndex,
     active: activeIndex !== null && index === activeIndex,
+    solved,
   };
 }
