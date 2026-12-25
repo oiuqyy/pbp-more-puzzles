@@ -25,6 +25,20 @@ import {
   type LibrarySort,
 } from './library.ts';
 import { difficultyLevel, recordLevel, type DifficultyLevel } from './difficulty.ts';
+import {
+  MINE_BOOK_ID,
+  addRecordToBook,
+  buildImportedBook,
+  deserializeArchive,
+  makeGeneratedRecord,
+  serializeArchive,
+  singleArchiveRecord,
+  upsertArchiveBook,
+  type AddRecordResult,
+  type ArchiveBook,
+} from './archive.ts';
+import { puzzleFingerprint } from './puzzleId.ts';
+import { loadArchive, saveArchive } from './storage.ts';
 
 applyStatic();
 
@@ -179,6 +193,8 @@ function startGenerate(opts: GenerateOptions, scrollUp = false): void {
     history.replaceState(null, '', optionsToHash(shared));
     const level = difficultyLevel(m.analysis.stars);
     loadPuzzle(m.puzzle, Int32Array.from(m.solution), m.analysis.stars, m.analysis.difficulty, level);
+    // Every puzzle the generator makes is kept in "My puzzles".
+    rememberGeneratedPuzzle(m.puzzle, m.solution, m.analysis.stars, m.analysis.difficulty, level);
     // asked for from the form at the bottom of a phone screen: bring the new window into view
     if (scrollUp) window.scrollTo({ top: 0, behavior: 'smooth' });
     saveLast({ puzzle: m.puzzle, solution: m.solution, stars: m.analysis.stars, difficulty: m.analysis.difficulty, level, hash: location.hash });
@@ -234,10 +250,7 @@ function savedLevel(last: LastPuzzle): DifficultyLevel | null {
 }
 
 function puzzleKey(p: Puzzle): string {
-  const s = JSON.stringify(p);
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return `pbp:marks:${(h >>> 0).toString(36)}`;
+  return `pbp:marks:${puzzleFingerprint(p)}`;
 }
 
 function saveMarks(): void {
@@ -263,6 +276,7 @@ function loadPuzzle(p: Puzzle, solution: Int32Array, stars: number, difficulty: 
   current = { puzzle: p, solution, engine: createEngine(p), ps, key };
   // Any puzzle load leaves the library: only a library row's play button marks
   // an entry active again right after this call.
+  libraryActiveBookId = null;
   libraryActiveIndex = null;
   board.eraser = false;
   setDifficultyBackground(level);
@@ -423,8 +437,11 @@ function refreshStatus(): void {
   const c = checkCompletion(current.engine, current.ps);
   board.setComplete(c.done && !board.reveal);
   doneEl.hidden = !c.done;
-  if (c.done) setStatus(M.complete, 'ok');
-  else if (c.reason === 'dangling') setStatus(M.dangling);
+  if (c.done) {
+    // Completion is permanent in the library; the player's marks stay untouched.
+    markSolved(current.puzzle);
+    setStatus(M.complete, 'ok');
+  } else if (c.reason === 'dangling') setStatus(M.dangling);
   else if (c.reason === 'wrong') setStatus(M.wrong);
   else setStatus('');
 }
@@ -507,15 +524,24 @@ function loadPuzzleRecord(record: Record<string, unknown>): void {
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-// -- puzzle library ------------------------------------------------------------------
+// -- puzzle library (books) ------------------------------------------------------------
 
-let library: LibraryDocument | null = null;
+/** Imported libraries and "My puzzles", in shelf order. */
+let books: ArchiveBook[] = [];
+/** Id of the book currently shown in the library browser, if any. */
+let currentBookId: string | null = null;
+/** Current book as the browser sees it (null before any import / restore). */
+let library: ArchiveBook | null = null;
 /** Source index (`entry.index`) of the row shown in the detail panel. */
 let librarySelection: number | null = null;
-/** Source index (`entry.index`) of the library entry loaded by its ▶ button, if any. */
+/** Book id of the entry loaded by its ▶ button, if any. */
+let libraryActiveBookId: string | null = null;
+/** Source index (`entry.index`) of the entry loaded by its ▶ button, if any. */
 let libraryActiveIndex: number | null = null;
-/** Folder keys of the directory view the user collapsed (everything else is open). */
-const libraryCollapsed = new Set<string>();
+/** Fingerprints of puzzles solved at least once; permanent and independent of saved marks. */
+const solvedPuzzles = new Set<string>();
+/** Folder keys the user collapsed in the directory view, kept separately per book. */
+const libraryCollapsed = new Map<string, Set<string>>();
 let librarySort: LibrarySort = 'number';
 let libraryDir: LibraryDirection = 'asc';
 let libraryGrouping: LibraryGrouping = 'group';
@@ -524,6 +550,7 @@ const librarySortEl = $<HTMLSelectElement>('library-sort');
 const libraryGroupEl = $<HTMLSelectElement>('library-group');
 const libraryDirBtn = $<HTMLButtonElement>('library-dir');
 const libraryList = $('library-list');
+const bookshelfList = $('bookshelf-list');
 const nextPuzzleBtn = $<HTMLButtonElement>('next-puzzle');
 
 function errorText(e: unknown): string {
@@ -574,6 +601,80 @@ function ruleNamesFor(p: Puzzle): string[] {
   return names;
 }
 
+// -- archive persistence ----------------------------------------------------------------
+
+/** Persist books, the current book and the solved set (queued in storage.ts). */
+function persistArchive(): void {
+  void saveArchive(serializeArchive(books, currentBookId, solvedPuzzles));
+}
+
+/** Restore the archive before boot enables or uses any library state. */
+async function restoreArchive(): Promise<void> {
+  try {
+    const loaded = deserializeArchive(await loadArchive());
+    books = loaded.books.map((book) => (book.id === MINE_BOOK_ID ? { ...book, name: M.mineBook } : book));
+    solvedPuzzles.clear();
+    for (const fingerprint of loaded.solved) solvedPuzzles.add(fingerprint);
+    const current =
+      (loaded.currentBookId ? books.find((book) => book.id === loaded.currentBookId) : null) ?? books[0] ?? null;
+    currentBookId = current?.id ?? null;
+    library = current;
+    librarySelection = current ? initialBookSelection(current) : null;
+  } catch {
+    books = [];
+    solvedPuzzles.clear();
+    currentBookId = null;
+    library = null;
+    librarySelection = null;
+  }
+  syncNextButton();
+  renderBookshelf();
+}
+
+/**
+ * Remember a puzzle as solved. Called only from the completion check, never
+ * from merely opening or selecting a puzzle; it does not touch the player's
+ * marks, undo stack or status text.
+ */
+function markSolved(puzzle: Puzzle): void {
+  const fingerprint = puzzleFingerprint(puzzle);
+  if (solvedPuzzles.has(fingerprint)) return;
+  solvedPuzzles.add(fingerprint);
+  // An open library should show the row turning green without reopening.
+  if (libraryDialog.open) renderLibrary();
+  persistArchive();
+}
+
+// -- book state -------------------------------------------------------------------------
+
+function collapsedFor(bookId: string): Set<string> {
+  let set = libraryCollapsed.get(bookId);
+  if (!set) {
+    set = new Set();
+    libraryCollapsed.set(bookId, set);
+  }
+  return set;
+}
+
+/** Selection when a book is first shown: its active row when there is one, else its first row. */
+function initialBookSelection(book: ArchiveBook): number | null {
+  if (
+    libraryActiveBookId === book.id &&
+    libraryActiveIndex !== null &&
+    book.entries.some((entry) => entry.index === libraryActiveIndex)
+  ) {
+    return libraryActiveIndex;
+  }
+  return book.entries[0]?.index ?? null;
+}
+
+/** Make a book current and reset the preview selection for it. */
+function selectBookForDisplay(book: ArchiveBook): void {
+  currentBookId = book.id;
+  library = book;
+  librarySelection = initialBookSelection(book);
+}
+
 function selectedLibraryEntry(): LibraryEntry | null {
   if (!library || librarySelection === null) return null;
   return library.entries.find((entry) => entry.index === librarySelection) ?? null;
@@ -615,34 +716,41 @@ function syncLibraryControls(): void {
   libraryDirBtn.setAttribute('aria-label', text);
 }
 
-/** "Next puzzle" is always visible; it only works once a library is in memory. */
+/** "Next puzzle" is always visible; it only works once a book is on the shelf. */
 function syncNextButton(): void {
-  const hasLibrary = library !== null;
-  nextPuzzleBtn.disabled = !hasLibrary;
-  const hint = hasLibrary ? M.nextPuzzleTitle : M.nextPuzzleDisabled;
+  const hasBooks = library !== null && books.length > 0;
+  nextPuzzleBtn.disabled = !hasBooks;
+  const hint = hasBooks ? M.nextPuzzleTitle : M.nextPuzzleDisabled;
   nextPuzzleBtn.title = hint;
   nextPuzzleBtn.setAttribute('aria-label', `${M.nextPuzzle}: ${hint}`);
 }
 
 /** Open every folder on the active entry's path so its green row is not hidden. */
 function expandActiveLibraryAncestors(): void {
-  if (!library || libraryActiveIndex === null) return;
+  if (!library || libraryActiveBookId !== library.id || libraryActiveIndex === null) return;
   const active = library.entries.find((entry) => entry.index === libraryActiveIndex);
   if (!active) return;
-  for (const key of directoryAncestors(active.id)) libraryCollapsed.delete(key);
+  const collapsed = collapsedFor(library.id);
+  for (const key of directoryAncestors(active.id)) collapsed.delete(key);
 }
 
-function createLibraryRow(entry: LibraryEntry, depth: number): HTMLElement {
-  const flags = libraryRowFlags(entry.index, librarySelection, libraryActiveIndex);
+/** The active row style applies only inside the book that actually owns the active entry. */
+function createLibraryRow(entry: LibraryEntry, depth: number, bookId: string): HTMLElement {
+  const fingerprint = puzzleFingerprint(entry.puzzle);
+  const activeIndex = libraryActiveBookId === bookId ? libraryActiveIndex : null;
+  const flags = libraryRowFlags(entry.index, librarySelection, activeIndex, solvedPuzzles.has(fingerprint));
   const row = document.createElement('div');
   row.className = 'library-row';
   if (flags.selected) row.classList.add('selected');
   if (flags.active) row.classList.add('active');
+  if (flags.solved) row.classList.add('solved');
   row.setAttribute('role', 'option');
   row.setAttribute('aria-selected', String(flags.selected));
   if (flags.active) row.setAttribute('aria-current', 'true');
   row.tabIndex = 0;
   row.dataset.index = String(entry.index);
+  row.dataset.bookId = bookId;
+  row.dataset.fingerprint = fingerprint;
   if (depth > 0) row.style.setProperty('--depth', String(depth));
   row.addEventListener('click', () => selectLibraryEntry(entry.index));
   row.addEventListener('keydown', (e) => {
@@ -672,7 +780,8 @@ function createLibraryRow(entry: LibraryEntry, depth: number): HTMLElement {
     e.stopPropagation();
     try {
       loadPuzzleRecord(entry.record);
-      // loadPuzzle clears the active entry; this load came from a library row.
+      // loadPuzzle clears the active entry; this load came from this book's row.
+      libraryActiveBookId = bookId;
       libraryActiveIndex = entry.index;
       libraryDialog.close();
     } catch (err) {
@@ -681,12 +790,23 @@ function createLibraryRow(entry: LibraryEntry, depth: number): HTMLElement {
   });
   play.addEventListener('keydown', (e) => e.stopPropagation());
 
-  row.append(main, play);
+  if (flags.solved) {
+    const mark = document.createElement('span');
+    mark.className = 'library-row-solved';
+    mark.textContent = '✓';
+    mark.title = M.solved;
+    mark.setAttribute('role', 'img');
+    mark.setAttribute('aria-label', M.solved);
+    row.append(main, mark, play);
+  } else {
+    row.append(main, play);
+  }
   return row;
 }
 
 /** Render the nested folder tree: folders (expandable) first, then loose files. */
-function renderDirectory(root: LibraryDirectoryNode): void {
+function renderDirectory(root: LibraryDirectoryNode, bookId: string): void {
+  const collapsed = collapsedFor(bookId);
   let folderSeq = 0;
   const appendLevel = (node: LibraryDirectoryNode, container: HTMLElement): void => {
     for (const folder of node.folders) {
@@ -709,7 +829,7 @@ function renderDirectory(root: LibraryDirectoryNode): void {
       children.setAttribute('role', 'group');
       head.setAttribute('aria-controls', children.id);
       const syncFolder = (): void => {
-        const open = !libraryCollapsed.has(folder.path);
+        const open = !collapsed.has(folder.path);
         head.setAttribute('aria-expanded', String(open));
         chevron.textContent = open ? '▾' : '▸';
         children.hidden = !open;
@@ -717,26 +837,32 @@ function renderDirectory(root: LibraryDirectoryNode): void {
       };
       syncFolder();
       head.addEventListener('click', () => {
-        if (libraryCollapsed.has(folder.path)) libraryCollapsed.delete(folder.path);
-        else libraryCollapsed.add(folder.path);
+        if (collapsed.has(folder.path)) collapsed.delete(folder.path);
+        else collapsed.add(folder.path);
         syncFolder();
       });
       wrapper.append(head, children);
       container.append(wrapper);
       appendLevel(folder, children);
     }
-    for (const entry of node.entries) container.append(createLibraryRow(entry, node.depth));
+    for (const entry of node.entries) container.append(createLibraryRow(entry, node.depth, bookId));
   };
   appendLevel(root, libraryList);
 }
 
 function renderLibrary(): void {
-  if (!library) return;
+  if (!library) {
+    $('library-title').textContent = M.libraryTitle;
+    libraryList.replaceChildren();
+    renderLibraryDetail();
+    return;
+  }
   $('library-title').textContent = library.name || M.libraryTitle;
   libraryList.replaceChildren();
+  const bookId = library.id;
   const sorted = sortEntries(library.entries, librarySort, libraryDir);
   if (libraryGrouping === 'directory') {
-    renderDirectory(buildDirectoryTree(sorted));
+    renderDirectory(buildDirectoryTree(sorted), bookId);
   } else {
     for (const section of groupEntries(sorted, libraryGrouping)) {
       const box = document.createElement('div');
@@ -754,53 +880,227 @@ function renderLibrary(): void {
         box.setAttribute('aria-labelledby', heading.id);
         box.append(heading);
       }
-      for (const entry of section.entries) box.append(createLibraryRow(entry, 0));
+      for (const entry of section.entries) box.append(createLibraryRow(entry, 0, bookId));
       libraryList.append(box);
     }
   }
   renderLibraryDetail();
 }
 
-/**
- * Show the browser. `replace` is for a freshly imported file (new library, no
- * active row, folders expanded); otherwise the library in memory is reopened
- * as it was, keeping the selection, the active row and collapsed folders.
- */
-function openLibrary(lib: LibraryDocument, replace: boolean): void {
-  if (replace) {
-    library = lib;
-    libraryActiveIndex = null;
-    librarySelection = lib.entries[0]?.index ?? null;
-    libraryCollapsed.clear();
-  } else {
-    if (!library) return;
-    if (librarySelection === null || !library.entries.some((entry) => entry.index === librarySelection)) {
-      librarySelection = lib.entries[0]?.index ?? null;
-    }
+// -- bookshelf ---------------------------------------------------------------------------
+
+/** Deterministic cover hue so a book keeps its colour between reloads. */
+function bookHue(id: string): number {
+  let h = 0;
+  for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+function coverGlyph(book: ArchiveBook): string {
+  if (book.id === MINE_BOOK_ID) return '★';
+  return Array.from(book.name.trim())[0]?.toUpperCase() ?? '?';
+}
+
+function renderBookshelf(): void {
+  bookshelfList.replaceChildren();
+  for (const book of books) {
+    const selected = book.id === currentBookId;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'book-card';
+    card.dataset.bookId = book.id;
+    if (selected) card.classList.add('selected');
+    card.setAttribute('role', 'option');
+    card.setAttribute('aria-selected', String(selected));
+    card.setAttribute('aria-label', `${book.name || M.libraryDefaultName} — ${M.bookCount(book.entries.length)}`);
+    card.title = M.bookCount(book.entries.length);
+
+    const cover = document.createElement('span');
+    cover.className = 'book-cover';
+    cover.setAttribute('aria-hidden', 'true');
+    cover.style.setProperty('--book-hue', String(bookHue(book.id)));
+    if (book.id === MINE_BOOK_ID) cover.classList.add('mine');
+    cover.textContent = coverGlyph(book);
+
+    const info = document.createElement('span');
+    info.className = 'book-info';
+    const name = document.createElement('span');
+    name.className = 'book-title';
+    name.textContent = book.name || M.libraryDefaultName;
+    const count = document.createElement('span');
+    count.className = 'book-count';
+    count.textContent = M.bookCount(book.entries.length);
+    info.append(name, count);
+
+    const check = document.createElement('span');
+    check.className = 'book-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.textContent = selected ? '✓' : '';
+
+    card.append(cover, info, check);
+    card.addEventListener('click', () => selectBook(book.id));
+    bookshelfList.append(card);
   }
+}
+
+/** Switch the list/sort/grouping view to another book. */
+function selectBook(bookId: string): void {
+  if (bookId === currentBookId) return;
+  const book = books.find((candidate) => candidate.id === bookId);
+  if (!book) return;
+  selectBookForDisplay(book);
   if (libraryGrouping === 'directory') expandActiveLibraryAncestors();
   syncNextButton();
   syncLibraryControls();
+  renderBookshelf();
   renderLibrary();
-  if (!libraryDialog.open) libraryDialog.showModal();
-  if (!replace) libraryList.querySelector('.library-row.active')?.scrollIntoView({ block: 'nearest' });
+  persistArchive();
 }
 
-/** "Import puzzle": one record loads at once; arrays/wrappers open the library browser. */
-function importPuzzleJson(raw: unknown): void {
+/** Reopen the browser on the current book without importing anything. */
+function showLibrary(): void {
+  if (!library) return;
+  if (libraryGrouping === 'directory') expandActiveLibraryAncestors();
+  syncNextButton();
+  syncLibraryControls();
+  renderBookshelf();
+  renderLibrary();
+  if (!libraryDialog.open) libraryDialog.showModal();
+  libraryList.querySelector<HTMLElement>('.library-row.active')?.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * Put freshly imported books on the shelf and show the first one. Re-importing
+ * the same content replaces its existing card instead of adding another.
+ */
+function commitImportedBooks(imported: ArchiveBook[]): void {
+  if (!imported.length) return;
+  let next = books;
+  for (const book of imported) next = upsertArchiveBook(next, book);
+  books = next;
+  // A re-import replaced the card's object, so re-open the book as now stored.
+  const first = books.find((book) => book.id === imported[0].id) ?? imported[0];
+  selectBookForDisplay(first);
+  syncLibraryControls();
+  renderBookshelf();
+  showLibrary();
+  persistArchive();
+}
+
+function rememberImportedBook(doc: LibraryDocument, fileName: string): void {
+  commitImportedBooks([buildImportedBook(doc, fileName, M.libraryDefaultName)]);
+}
+
+// -- "My puzzles" -----------------------------------------------------------------------
+
+/**
+ * Add a record to "My puzzles" (deduplicated by puzzle fingerprint) and make
+ * that book current with the entry selected and active.
+ */
+function rememberInMine(record: Record<string, unknown>, puzzle: Puzzle): void {
+  let result: AddRecordResult;
+  try {
+    result = addRecordToBook(books, MINE_BOOK_ID, M.mineBook, record, puzzle);
+  } catch {
+    // The puzzle is already playable; a storage/record problem must not break play.
+    return;
+  }
+  books = result.books;
+  currentBookId = MINE_BOOK_ID;
+  library = result.book;
+  librarySelection = result.entry.index;
+  libraryActiveBookId = MINE_BOOK_ID;
+  libraryActiveIndex = result.entry.index;
+  syncNextButton();
+  renderBookshelf();
+  if (libraryDialog.open) renderLibrary();
+  persistArchive();
+}
+
+/** Save a generated puzzle into "My puzzles"; a repeat of the same puzzle reuses its row. */
+function rememberGeneratedPuzzle(
+  puzzle: Puzzle,
+  solution: ArrayLike<number>,
+  stars: number,
+  difficulty: number | undefined,
+  level: DifficultyLevel | null,
+): void {
+  const mine = books.find((book) => book.id === MINE_BOOK_ID);
+  const number = (mine?.entries.length ?? 0) + 1;
+  const record = makeGeneratedRecord({
+    puzzle,
+    solution,
+    stars,
+    difficulty,
+    level,
+    number,
+    title: M.generatedTitle(number),
+    group: M.generatedGroup,
+  });
+  rememberInMine(record, puzzle);
+}
+
+/** Single puzzle import: load it directly as before, then keep it in "My puzzles". */
+function rememberSingleEntry(entry: LibraryEntry): void {
+  const record = singleArchiveRecord(entry, M.untitledPuzzle);
+  loadPuzzleRecord(record);
+  rememberInMine(record, entry.puzzle);
+}
+
+/**
+ * After restoring the last played puzzle, recover which book row was active by
+ * fingerprint (book identity included), so the green active row stays in the
+ * book that owns the puzzle rather than on a same-index row elsewhere.
+ */
+function syncActiveToCurrentPuzzle(): void {
+  if (!current) {
+    libraryActiveBookId = null;
+    libraryActiveIndex = null;
+    return;
+  }
+  const fingerprint = puzzleFingerprint(current.puzzle);
+  const match = (book: ArchiveBook | null): LibraryEntry | null =>
+    book?.entries.find((entry) => puzzleFingerprint(entry.puzzle) === fingerprint) ?? null;
+  const preferred = currentBookId ? books.find((book) => book.id === currentBookId) ?? null : null;
+  let book = preferred;
+  let entry = match(preferred);
+  if (!entry) {
+    for (const candidate of books) {
+      const found = match(candidate);
+      if (found) {
+        book = candidate;
+        entry = found;
+        break;
+      }
+    }
+  }
+  if (book && entry) {
+    libraryActiveBookId = book.id;
+    libraryActiveIndex = entry.index;
+  } else {
+    libraryActiveBookId = null;
+    libraryActiveIndex = null;
+  }
+}
+
+/** "Import puzzle": one record loads at once (and joins "My puzzles"); arrays/wrappers become books. */
+function importPuzzleJson(raw: unknown, fileName = ''): void {
   if (Array.isArray(raw)) {
     if (!raw.length) throw new LibraryError('empty');
     const lib = parseLibrary(raw);
-    if (lib.entries.length === 1) loadPuzzleRecord(lib.entries[0].record);
-    else openLibrary(lib, true);
+    if (lib.entries.length === 1) {
+      rememberSingleEntry(lib.entries[0]);
+      return;
+    }
+    rememberImportedBook(lib, fileName);
     return;
   }
   if (raw && typeof raw === 'object' && Array.isArray((raw as Record<string, unknown>).puzzles)) {
-    openLibrary(parseLibrary(raw), true);
+    rememberImportedBook(parseLibrary(raw), fileName);
     return;
   }
   const lib = parseLibrary(raw);
-  loadPuzzleRecord(lib.entries[0].record);
+  rememberSingleEntry(lib.entries[0]);
 }
 
 $('import').addEventListener('click', () => $<HTMLInputElement>('import-file').click());
@@ -811,21 +1111,28 @@ $('import-file').addEventListener('change', async () => {
   input.value = '';
   if (!file) return;
   try {
-    importPuzzleJson(JSON.parse(await file.text()));
+    importPuzzleJson(JSON.parse(await file.text()), file.name);
   } catch (e) {
     warn(M.importError(errorText(e)), M.importErrorTitle);
   }
 });
 $('import-library-file').addEventListener('change', async () => {
   const input = $<HTMLInputElement>('import-library-file');
-  const file = input.files?.[0];
+  const files = [...(input.files ?? [])];
   input.value = '';
-  if (!file) return;
-  try {
-    openLibrary(parseLibrary(JSON.parse(await file.text())), true);
-  } catch (e) {
-    warn(M.libraryImportError(errorText(e)), M.libraryErrorTitle);
+  if (!files.length) return;
+  const imported: ArchiveBook[] = [];
+  const failures: string[] = [];
+  for (const file of files) {
+    try {
+      const doc = parseLibrary(JSON.parse(await file.text()));
+      imported.push(buildImportedBook(doc, file.name, M.libraryDefaultName));
+    } catch (e) {
+      failures.push(files.length > 1 ? `${file.name}: ${errorText(e)}` : errorText(e));
+    }
   }
+  if (imported.length) commitImportedBooks(imported);
+  if (failures.length) warn(M.libraryImportError(failures.join(' · ')), M.libraryErrorTitle);
 });
 librarySortEl.addEventListener('change', () => {
   librarySort = librarySortEl.value as LibrarySort;
@@ -842,11 +1149,8 @@ libraryDirBtn.addEventListener('click', () => {
   syncLibraryControls();
   renderLibrary();
 });
-// "Next puzzle": reopen the library already in memory instead of asking for a file.
-nextPuzzleBtn.addEventListener('click', () => {
-  if (!library) return;
-  openLibrary(library, false);
-});
+// "Next puzzle": reopen the bookshelf already in memory instead of asking for a file.
+nextPuzzleBtn.addEventListener('click', () => showLibrary());
 $('library-cancel').addEventListener('click', () => libraryDialog.close());
 $('library-close').addEventListener('click', () => libraryDialog.close());
 libraryDialog.addEventListener('click', (e) => {
@@ -1002,26 +1306,35 @@ document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: fals
 
 // -- boot ---------------------------------------------------------------------------------
 
-const fromHash = optionsFromHash();
-const last = loadLast();
-if (fromHash && last && last.hash === location.hash) {
-  writeOptions(fromHash);
-  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
-  genStatus.textContent = `seed ${fromHash.seed}`;
-} else if (fromHash) {
-  writeOptions(fromHash);
-  startGenerate(fromHash);
-} else if (last) {
-  history.replaceState(null, '', last.hash);
-  const o = optionsFromHash();
-  if (o) writeOptions(o);
-  loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
-} else {
-  // First visit: a curated window rather than an empty stage. Shape Bank only,
-  // a symmetric outline with three shapes to fit, four stars.
-  const intro: GenerateOptions = { width: 7, height: 7, rules: ['shapeBank'], minSize: 2, maxSize: 6, stars: [3, 4], seed: 125, mask: 'symmetric', walls: true, roseSymbols: 2, attempts: 300 };
-  writeOptions(intro);
-  startGenerate(intro);
+async function boot(): Promise<void> {
+  // Restore books, "My puzzles", the current book and the solved set before a
+  // puzzle load or the "Next puzzle" button can use the archive.
+  await restoreArchive();
+  const fromHash = optionsFromHash();
+  const last = loadLast();
+  if (fromHash && last && last.hash === location.hash) {
+    writeOptions(fromHash);
+    loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
+    genStatus.textContent = `seed ${fromHash.seed}`;
+    syncActiveToCurrentPuzzle();
+  } else if (fromHash) {
+    writeOptions(fromHash);
+    startGenerate(fromHash);
+  } else if (last) {
+    history.replaceState(null, '', last.hash);
+    const o = optionsFromHash();
+    if (o) writeOptions(o);
+    loadPuzzle(last.puzzle, Int32Array.from(last.solution), last.stars, last.difficulty, savedLevel(last));
+    syncActiveToCurrentPuzzle();
+  } else {
+    // First visit: a curated window rather than an empty stage. Shape Bank only,
+    // a symmetric outline with three shapes to fit, four stars.
+    const intro: GenerateOptions = { width: 7, height: 7, rules: ['shapeBank'], minSize: 2, maxSize: 6, stars: [3, 4], seed: 125, mask: 'symmetric', walls: true, roseSymbols: 2, attempts: 300 };
+    writeOptions(intro);
+    startGenerate(intro);
+  }
+  updateButtons();
+  syncNextButton();
 }
-updateButtons();
-syncNextButton();
+
+void boot();

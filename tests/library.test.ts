@@ -227,10 +227,14 @@ test('directory tree nests folders from ids, naturally ordered and independent f
 });
 
 test('row flags keep the active row separate from the preview selection', () => {
-  assert.deepEqual(libraryRowFlags(2, 2, 2), { selected: true, active: true });
-  assert.deepEqual(libraryRowFlags(2, 2, 5), { selected: true, active: false });
-  assert.deepEqual(libraryRowFlags(5, 2, 5), { selected: false, active: true });
-  assert.deepEqual(libraryRowFlags(1, null, null), { selected: false, active: false });
-  assert.deepEqual(libraryRowFlags(0, 3, null), { selected: false, active: false });
-  assert.deepEqual(libraryRowFlags(0, null, 0), { selected: false, active: true });
+  assert.deepEqual(libraryRowFlags(2, 2, 2), { selected: true, active: true, solved: false });
+  assert.deepEqual(libraryRowFlags(2, 2, 5), { selected: true, active: false, solved: false });
+  assert.deepEqual(libraryRowFlags(5, 2, 5), { selected: false, active: true, solved: false });
+  assert.deepEqual(libraryRowFlags(1, null, null), { selected: false, active: false, solved: false });
+  assert.deepEqual(libraryRowFlags(0, 3, null), { selected: false, active: false, solved: false });
+  assert.deepEqual(libraryRowFlags(0, null, 0), { selected: false, active: true, solved: false });
+  // A solved row stays marked whether it is selected, active or neither.
+  assert.deepEqual(libraryRowFlags(2, 2, 2, true), { selected: true, active: true, solved: true });
+  assert.deepEqual(libraryRowFlags(2, 2, 5, true), { selected: true, active: false, solved: true });
+  assert.deepEqual(libraryRowFlags(5, 2, null, true), { selected: false, active: false, solved: true });
 });
