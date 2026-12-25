@@ -936,6 +936,22 @@ button.book-card.selected {
   font-size: 12px;
 }
 
+#library-controls label.library-answer-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg);
+  font-size: 12px;
+  padding-bottom: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#library-controls label.library-answer-toggle input {
+  width: auto;
+  margin: 0;
+}
+
 #library-controls select,
 #library-controls button {
   font-size: 13px;

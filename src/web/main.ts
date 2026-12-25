@@ -545,6 +545,13 @@ const libraryCollapsed = new Map<string, Set<string>>();
 let librarySort: LibrarySort = 'number';
 let libraryDir: LibraryDirection = 'asc';
 let libraryGrouping: LibraryGrouping = 'group';
+/** Thumbnail answer preview is opt-in so the default stays puzzle-only. */
+let libraryShowAnswer = false;
+try {
+  libraryShowAnswer = localStorage.getItem('pbp:showAnswer') === '1';
+} catch {
+  /* ignore */
+}
 
 const librarySortEl = $<HTMLSelectElement>('library-sort');
 const libraryGroupEl = $<HTMLSelectElement>('library-group');
@@ -552,6 +559,7 @@ const libraryDirBtn = $<HTMLButtonElement>('library-dir');
 const libraryList = $('library-list');
 const bookshelfList = $('bookshelf-list');
 const nextPuzzleBtn = $<HTMLButtonElement>('next-puzzle');
+const libraryAnswerEl = $<HTMLInputElement>('library-show-answer');
 
 function errorText(e: unknown): string {
   if (e instanceof LibraryError) {
@@ -693,7 +701,7 @@ function renderLibraryDetail(): void {
     entry.difficulty === null ? M.unrated : M.difficultyLabel(starText(entry.difficulty), formatNumber(entry.difficulty));
   $('library-meta-size').textContent = `${entry.puzzle.width} × ${entry.puzzle.height}`;
   $('library-meta-rules').textContent = ruleNamesFor(entry.puzzle).join(' · ') || '—';
-  drawPuzzlePreview($<HTMLCanvasElement>('library-thumb'), entry.puzzle);
+  drawPuzzlePreview($<HTMLCanvasElement>('library-thumb'), entry.puzzle, libraryShowAnswer ? entry.solution : null);
 }
 
 function selectLibraryEntry(index: number): void {
@@ -714,6 +722,7 @@ function syncLibraryControls(): void {
   libraryDirBtn.textContent = `${text} ${libraryDir === 'asc' ? '↑' : '↓'}`;
   libraryDirBtn.title = text;
   libraryDirBtn.setAttribute('aria-label', text);
+  libraryAnswerEl.checked = libraryShowAnswer;
 }
 
 /** "Next puzzle" is always visible; it only works once a book is on the shelf. */
@@ -1148,6 +1157,15 @@ libraryDirBtn.addEventListener('click', () => {
   libraryDir = libraryDir === 'asc' ? 'desc' : 'asc';
   syncLibraryControls();
   renderLibrary();
+});
+libraryAnswerEl.addEventListener('change', () => {
+  libraryShowAnswer = libraryAnswerEl.checked;
+  try {
+    localStorage.setItem('pbp:showAnswer', libraryShowAnswer ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+  renderLibraryDetail();
 });
 // "Next puzzle": reopen the bookshelf already in memory instead of asking for a file.
 nextPuzzleBtn.addEventListener('click', () => showLibrary());
