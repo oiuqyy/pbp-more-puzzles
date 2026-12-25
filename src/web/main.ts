@@ -980,7 +980,8 @@ function showLibrary(): void {
 
 /**
  * Put freshly imported books on the shelf and show the first one. Re-importing
- * the same content replaces its existing card instead of adding another.
+ * the same name and content replaces its existing card instead of adding
+ * another; same puzzles under another name stay a separate card.
  */
 function commitImportedBooks(imported: ArchiveBook[]): void {
   if (!imported.length) return;

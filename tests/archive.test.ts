@@ -5,6 +5,7 @@ import {
   MINE_BOOK_ID,
   addRecordToBook,
   bookIdForEntries,
+  bookIdForEntriesAndName,
   buildImportedBook,
   deserializeArchive,
   libraryNameFromFile,
@@ -57,25 +58,75 @@ test('imported book name: wrapper name wins, then the file base name, then the f
   assert.equal(buildImportedBook(bare, '.json', 'Fallback').name, 'Fallback');
 });
 
-test('book ids depend on library content, not entry order or file name', () => {
+test('library content and name both feed the book id, entry order does not', () => {
   const first = parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1] }, { id: 'b', puzzle: puzzleB, solution: [0, 1] }]);
   const reversed = parseLibrary([{ id: 'b', puzzle: puzzleB, solution: [0, 1] }, { id: 'a', puzzle: puzzleA, solution: [0, 1] }]);
   const other = parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1] }]);
   assert.equal(bookIdForEntries(first.entries), bookIdForEntries(reversed.entries));
   assert.notEqual(bookIdForEntries(first.entries), bookIdForEntries(other.entries));
   assert.match(bookIdForEntries(first.entries), /^book:/);
+
+  assert.equal(bookIdForEntriesAndName(first.entries, 'Alpha'), bookIdForEntriesAndName(reversed.entries, 'Alpha'));
+  assert.equal(bookIdForEntriesAndName(first.entries, ' Alpha '), bookIdForEntriesAndName(first.entries, 'Alpha'));
+  assert.notEqual(bookIdForEntriesAndName(first.entries, 'Alpha'), bookIdForEntriesAndName(first.entries, 'Beta'));
+  assert.notEqual(bookIdForEntriesAndName(first.entries, 'Alpha'), bookIdForEntriesAndName(other.entries, 'Alpha'));
+  assert.notEqual(bookIdForEntriesAndName(first.entries, 'Alpha'), bookIdForEntries(first.entries));
 });
 
-test('re-importing the same content updates the existing book card instead of adding one', () => {
+test('same puzzles under a different name become a separate book card', () => {
   const original = buildImportedBook(parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1] }]), 'Default.json', 'Fallback');
   const copy = buildImportedBook(parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1], title: 'Renamed' }]), 'Copy.json', 'Fallback');
+  assert.notEqual(original.id, copy.id);
+  const once = upsertArchiveBook([], original);
+  const twice = upsertArchiveBook(once, copy);
+  assert.equal(twice.length, 2);
+  assert.deepEqual(twice.map((book) => book.name), ['Default', 'Copy']);
+  assert.deepEqual(twice.map((book) => book.id), [original.id, copy.id]);
+
+  // Wrapper names count the same way as file names.
+  const wrapped = buildImportedBook(
+    parseLibrary({ name: 'Night', puzzles: [{ id: 'a', puzzle: puzzleA, solution: [0, 1] }] }),
+    'Default.json',
+    'Fallback',
+  );
+  assert.notEqual(wrapped.id, original.id);
+});
+
+test('re-importing the same name and content updates the existing card instead of adding one', () => {
+  const original = buildImportedBook(parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1] }]), 'Default.json', 'Fallback');
+  const copy = buildImportedBook(parseLibrary([{ id: 'a', puzzle: puzzleA, solution: [0, 1], title: 'Renamed' }]), 'Default.json', 'Fallback');
   assert.equal(original.id, copy.id);
   const once = upsertArchiveBook([], original);
   assert.equal(once.length, 1);
   const twice = upsertArchiveBook(once, copy);
   assert.equal(twice.length, 1);
-  assert.equal(twice[0].name, 'Copy');
+  assert.equal(twice[0].name, 'Default');
   assert.equal(twice[0].entries[0].title, 'Renamed');
+});
+
+test('legacy content-only book ids migrate to content+name on load and upsert', () => {
+  const records = [{ id: 'a', puzzle: puzzleA, solution: [0, 1] }, { id: 'b', puzzle: puzzleB, solution: [0, 1] }];
+  const entries = parseLibrary(records).entries;
+  const legacyId = bookIdForEntries(entries);
+  const first = { id: legacyId, name: 'First', records };
+  const second = { id: legacyId, name: 'Second', records };
+  const loaded = deserializeArchive({ v: 1, books: [first, second], currentBookId: legacyId, solved: [] });
+  assert.deepEqual(
+    loaded.books.map((book) => book.name),
+    ['First', 'Second'],
+  );
+  assert.deepEqual(
+    loaded.books.map((book) => book.id),
+    [bookIdForEntriesAndName(entries, 'First'), bookIdForEntriesAndName(entries, 'Second')],
+  );
+  assert.equal(loaded.currentBookId, bookIdForEntriesAndName(entries, 'First'));
+
+  const legacyBook: ArchiveBook = { id: legacyId, name: 'Default', entries };
+  const imported = buildImportedBook(parseLibrary(records), 'Default.json', 'Fallback');
+  const upserted = upsertArchiveBook([legacyBook], imported);
+  assert.equal(upserted.length, 1);
+  assert.equal(upserted[0].id, imported.id);
+  assert.equal(upserted[0].name, 'Default');
 });
 
 test('a generated puzzle record keeps puzzle, solution, rating, level and sensible metadata', () => {

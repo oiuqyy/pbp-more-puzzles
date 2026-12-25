@@ -42,10 +42,24 @@ export interface LoadedArchive {
   solved: string[];
 }
 
-/** Content id of a library: same set of puzzles (in any order) = same book. */
+/** Content id of a library: same set of puzzles (in any order) = same content. */
 export function bookIdForEntries(entries: readonly LibraryEntry[]): string {
   const fingerprints = entries.map((entry) => puzzleFingerprint(entry.puzzle)).sort();
   return `book:${hashString(fingerprints.join('|'))}`;
+}
+
+/** Names differing only in surrounding whitespace count as the same name. */
+function normalizeBookName(name: string): string {
+  return name.trim();
+}
+
+/**
+ * Id of a named library. The name is part of the id, so two differently named
+ * libraries with the same puzzles are separate cards; re-importing the same
+ * name and content resolves to the same card and updates it in place.
+ */
+export function bookIdForEntriesAndName(entries: readonly LibraryEntry[], name: string): string {
+  return `book:${hashString(`${bookIdForEntries(entries)}\u0000${normalizeBookName(name)}`)}`;
 }
 
 /** Base name of an imported library file without its `.json` suffix. */
@@ -60,12 +74,24 @@ export function libraryNameFromFile(fileName: string): string {
  */
 export function buildImportedBook(doc: LibraryDocument, fileName: string, fallbackName: string): ArchiveBook {
   const name = doc.name.trim() || libraryNameFromFile(fileName) || fallbackName;
-  return { id: bookIdForEntries(doc.entries), name, entries: doc.entries };
+  return { id: bookIdForEntriesAndName(doc.entries, name), name, entries: doc.entries };
 }
 
-/** Add a new book, or replace the existing card with the same content id. */
+/**
+ * Add a new book, or replace the existing card with the same id. A legacy card
+ * still keyed by content alone (and carrying the same name) is matched too, so
+ * upgrading does not turn re-imports into duplicates; the incoming id wins.
+ */
 export function upsertArchiveBook(books: readonly ArchiveBook[], book: ArchiveBook): ArchiveBook[] {
-  const at = books.findIndex((candidate) => candidate.id === book.id);
+  let at = books.findIndex((candidate) => candidate.id === book.id);
+  if (at < 0) {
+    at = books.findIndex(
+      (candidate) =>
+        candidate.id !== MINE_BOOK_ID &&
+        candidate.id === bookIdForEntries(candidate.entries) &&
+        normalizeBookName(candidate.name) === normalizeBookName(book.name),
+    );
+  }
   if (at < 0) return [...books, book];
   const next = [...books];
   next[at] = book;
@@ -180,16 +206,27 @@ export function deserializeArchive(raw: unknown): LoadedArchive {
   const obj = raw as Record<string, unknown>;
   const books: ArchiveBook[] = [];
   const seen = new Set<string>();
+  const idMap = new Map<string, string>();
   if (Array.isArray(obj.books)) {
     for (const item of obj.books) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
       const stored = item as Record<string, unknown>;
-      const id = typeof stored.id === 'string' ? stored.id.trim() : '';
-      if (!id || seen.has(id) || !Array.isArray(stored.records)) continue;
+      const storedId = typeof stored.id === 'string' ? stored.id.trim() : '';
+      if (!storedId || !Array.isArray(stored.records)) continue;
       try {
         const doc = parseLibrary(stored.records);
+        const name = typeof stored.name === 'string' ? stored.name : '';
+        // Older archives keyed an imported book by content alone. Re-key such
+        // cards by content + name so same-puzzle libraries under different
+        // names can coexist; ids already in the newer form stay untouched.
+        const id =
+          storedId !== MINE_BOOK_ID && storedId === bookIdForEntries(doc.entries)
+            ? bookIdForEntriesAndName(doc.entries, name)
+            : storedId;
+        if (seen.has(id)) continue;
         seen.add(id);
-        books.push({ id, name: typeof stored.name === 'string' ? stored.name : '', entries: doc.entries });
+        books.push({ id, name, entries: doc.entries });
+        if (!idMap.has(storedId)) idMap.set(storedId, id);
       } catch {
         // A corrupt book is skipped; the rest of the shelf still loads.
       }
@@ -198,7 +235,8 @@ export function deserializeArchive(raw: unknown): LoadedArchive {
   const solved = Array.isArray(obj.solved)
     ? [...new Set(obj.solved.filter((value): value is string => typeof value === 'string'))]
     : [];
-  const wanted = typeof obj.currentBookId === 'string' ? obj.currentBookId : null;
+  const wantedRaw = typeof obj.currentBookId === 'string' ? obj.currentBookId : null;
+  const wanted = wantedRaw !== null ? idMap.get(wantedRaw) ?? wantedRaw : null;
   const currentBookId = wanted !== null && books.some((book) => book.id === wanted) ? wanted : null;
   return { books, currentBookId, solved };
 }
