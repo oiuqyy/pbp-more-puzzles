@@ -8,13 +8,58 @@ const GLASS = '#e4e9ef';
 const INK = '#17161a';
 const CLUE_FONT = "'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif";
 const ROSE_GLYPHS = ['○', '△', '□', '☆', '◇', '♡'];
+const SOLUTION_BORDER = 'rgba(255,252,246,0.9)';
 
 /**
- * Draw a puzzle-only library thumbnail: empty glass cells, holes, the frame,
- * fixed walls and the clues that live on the board. Player marks and solution
- * labels are never consulted, so the preview cannot give the answer away.
+ * Deterministic region colour for a solution label: the golden angle spreads
+ * consecutive labels around the hue wheel, so neighbours in a compact puzzle
+ * are easy to tell apart. Mirrors the old solution thumbnail palette.
  */
-export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): void {
+export function regionColor(label: number): string {
+  const hue = (((label * 137.508 + 18) % 360) + 360) % 360;
+  return `hsl(${hue} 48% 62%)`;
+}
+
+/**
+ * Validate an optional solution/labels array for the preview. Returns one
+ * label per cell (holes ignored), or null when the array is absent or unusable
+ * — wrong length, non-integer/non-finite labels, missing values on active
+ * cells, negative labels on active cells — so the caller draws puzzle-only.
+ */
+export function readSolutionLabels(
+  grid: { readonly cells: number; readonly active: Uint8Array },
+  solution?: ArrayLike<number> | null,
+): Int32Array | null {
+  if (solution === null || solution === undefined) return null;
+  if (typeof solution !== 'object') return null;
+  if ((solution as ArrayLike<number>).length !== grid.cells) return null;
+  const labels = new Int32Array(grid.cells);
+  for (let c = 0; c < grid.cells; c++) {
+    if (!grid.active[c]) continue;
+    const v = (solution as ArrayLike<number>)[c];
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0 || v > 0x7fffffff) return null;
+    labels[c] = v;
+  }
+  return labels;
+}
+
+/**
+ * Draw a library thumbnail: empty glass cells, holes, the frame, fixed walls
+ * and the clues that live on the board. By default it is puzzle-only — player
+ * marks and answers are never consulted, so the preview cannot give the
+ * answer away.
+ *
+ * When `solution` (a valid label per cell) is supplied, the same thumbnail
+ * additionally paints the correct answer: the glass is filled with the
+ * region colours and the region boundaries are drawn on top. Fixed walls,
+ * the frame and every clue stay in the foreground. A missing or invalid
+ * solution falls back to the puzzle-only view.
+ */
+export function drawPuzzlePreview(
+  canvas: HTMLCanvasElement,
+  puzzle: Puzzle,
+  solution?: ArrayLike<number> | null,
+): void {
   const dpr = window.devicePixelRatio || 1;
   const pad = 8;
   const cell = Math.max(5, Math.min(18, Math.floor(196 / Math.max(puzzle.width, puzzle.height))));
@@ -29,6 +74,7 @@ export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): vo
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
   const g = makeGrid(puzzle.width, puzzle.height, puzzle.holes ?? []);
+  const labels = readSolutionLabels(g, solution);
   const X = (x: number) => pad + x * cell;
   const Y = (y: number) => pad + y * cell;
   const center = (c: number): [number, number] => {
@@ -51,11 +97,16 @@ export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): vo
   ctx.fillStyle = BACKGROUND;
   ctx.fillRect(0, 0, w, h);
 
-  // empty glass; holes stay the stone wall
-  ctx.fillStyle = GLASS;
+  // empty glass, or the answer's region colours; holes stay the stone wall
   for (let c = 0; c < g.cells; c++) {
     if (!g.active[c]) continue;
     const x = c % g.w;
+    if (labels) {
+      ctx.fillStyle = regionColor(labels[c]);
+      ctx.fillRect(X(x), Y((c - x) / g.w), cell, cell);
+      continue;
+    }
+    ctx.fillStyle = GLASS;
     ctx.fillRect(X(x), Y((c - x) / g.w), cell, cell);
   }
 
@@ -86,6 +137,22 @@ export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): vo
   }
   ctx.stroke();
   ctx.setLineDash([]);
+
+  // the answer's region boundaries, beneath the given walls and the frame
+  if (labels) {
+    ctx.strokeStyle = SOLUTION_BORDER;
+    ctx.lineWidth = Math.max(1.2, Math.min(2, cell * 0.11));
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let e = 0; e < g.edges; e++) {
+      if (labels[g.edgeA[e]] === labels[g.edgeB[e]]) continue;
+      const [x1, y1, x2, y2] = segment(e);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+  }
 
   // the frame (every active-cell side facing a hole or the outside) and fixed walls
   const frame: [number, number, number, number][] = [];
@@ -121,8 +188,9 @@ export function drawPuzzlePreview(canvas: HTMLCanvasElement, puzzle: Puzzle): vo
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (halo) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.72)';
-      ctx.lineWidth = Math.max(1.5, cell * 0.12);
+      // On the coloured answer fill the halo needs to be a little stronger.
+      ctx.strokeStyle = labels ? 'rgba(255,255,255,0.88)' : 'rgba(255,255,255,0.72)';
+      ctx.lineWidth = Math.max(1.5, cell * (labels ? 0.14 : 0.12));
       ctx.lineJoin = 'round';
       ctx.strokeText(t, x, y + 0.5);
     }
